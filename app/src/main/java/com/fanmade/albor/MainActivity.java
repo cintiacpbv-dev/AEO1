@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -32,9 +33,18 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
         web.setWebViewClient(new WebViewClient());
+        web.addJavascriptInterface(new Bridge(), "AlborApp");
         web.loadUrl("file:///android_asset/www/index.html");
         setContentView(web);
         hideSystemUi();
+    }
+
+    /** Puente mínimo para el botón "Salir" del menú. */
+    private class Bridge {
+        @JavascriptInterface
+        public void exit() {
+            runOnUiThread(MainActivity.this::finishAndRemoveTask);
+        }
     }
 
     private void hideSystemUi() {

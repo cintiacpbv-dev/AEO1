@@ -35,6 +35,10 @@ const D = {
   arbol: { kind: 'res', name: 'Árbol', res: 'wood', amount: 75 },
   arbusto: { kind: 'res', name: 'Arbusto de bayas', res: 'food', amount: 150 },
   piedra: { kind: 'res', name: 'Roca', res: 'stone', amount: 300 },
+  carne: { kind: 'res', name: 'Presa cazada', res: 'food', amount: 100 },
+  oveja: { kind: 'animal', name: 'Oveja salvaje', ic: '🐑', hp: 8, speed: 40, food: 100, sight: 4, armor: 0, flee: true },
+  jabali: { kind: 'animal', name: 'Jabalí', ic: '🐗', hp: 40, speed: 52, atk: 3, range: 6, cd: 1.6, food: 200, sight: 4, armor: 0, fights: true },
+  lobo: { kind: 'animal', name: 'Lobo', ic: '🐺', hp: 28, speed: 64, atk: 4, range: 6, cd: 1.4, food: 0, sight: 5, armor: 0, aggro: true },
 };
 const BUILDABLE = ['choza', 'granja', 'almacen', 'cuartel', 'atalaya', 'hogar'];
 const ERA_NAME = ['', 'Era de las Aldeas', 'Era de los Clanes', 'Era de los Reinos'], ROMAN = ['', 'I', 'II', 'III'];
@@ -117,9 +121,10 @@ function newGame(diff) {
 }
 
 // ---------------------------------------------------------------- entidades
-function addEnt(e) { e.id = G.nextId++; G.ents.push(e); G.byId.set(e.id, e); if (e.kind !== 'unit') setOcc(e, e.id); return e; }
+const mob = e => e.kind === 'unit' || e.kind === 'animal';
+function addEnt(e) { e.id = G.nextId++; G.ents.push(e); G.byId.set(e.id, e); if (!mob(e)) setOcc(e, e.id); return e; }
 function setOcc(e, v) { for (let y = 0; y < e.size; y++) for (let x = 0; x < e.size; x++) G.occ[(e.ty + y) * MW + e.tx + x] = v; }
-function removeEnt(e) { if (e.dead) return; e.dead = true; if (e.kind !== 'unit') setOcc(e, 0); G.byId.delete(e.id); }
+function removeEnt(e) { if (e.dead) return; e.dead = true; if (!mob(e)) setOcc(e, 0); G.byId.delete(e.id); }
 const alive = e => e && !e.dead;
 function mkRes(type, tx, ty, rng) {
   if (!free(tx, ty)) return null;
@@ -135,6 +140,11 @@ function mkUnit(type, owner, x, y) {
   const d = D[type];
   return addEnt({ kind: 'unit', type, owner, x, y, hp: d.hp, maxHp: d.hp, order: null, path: [], carry: 0, carryRes: null,
     cdT: 0, gT: 0, repT: 0, scanT: Math.random() * .5, face: 1, anim: 0, moving: false, wdx: 1, wdy: .2, sdx: .8, sdy: .6, actT: 0, act: null, prevAct: null });
+}
+function mkAnimal(type, x, y) {
+  const d = D[type], a = Math.random() * 6.283;
+  return addEnt({ kind: 'animal', type, owner: -1, x, y, hp: d.hp, maxHp: d.hp, path: [], home: { x, y }, st: 'idle', stT: Math.random() * 5, target: null, spdK: .4,
+    cdT: 0, repT: 0, scanT: Math.random(), anim: 0, moving: false, wdx: Math.cos(a), wdy: Math.sin(a), sdx: Math.cos(a), sdy: Math.sin(a) / 2, actT: 0, act: null, prevAct: null });
 }
 
 // ---------------------------------------------------------------- mapa
@@ -211,6 +221,22 @@ function genMap(seed) {
     spots.forEach(s => mkUnit('recolector', o, s.x, s.y));
   });
   G.ents = G.ents.filter(e => !e.dead);
+  // fauna: ovejas salvajes cerca de cada base, jabalíes algo más lejos y lobos en las zonas centrales
+  const spawnA = (type, cx, cy, n, rad, minB) => {
+    for (let i = 0, k = 0; i < n * 10 && k < n; i++) {
+      const a = rng() * 6.283, r = rng() * rad, x = Math.floor(cx + Math.cos(a) * r), y = Math.floor(cy + Math.sin(a) * r);
+      if (!free(x, y) || dBase(x, y) < minB) continue;
+      mkAnimal(type, (x + .3 + rng() * .4) * T, (y + .3 + rng() * .4) * T); k++;
+    }
+  };
+  const rnd = () => ({ x: 4 + rng() * (MW - 8), y: 4 + rng() * (MH - 8) });
+  for (const c of bases) {
+    const a = rng() * 6.283; spawnA('oveja', c.x + Math.cos(a) * 8, c.y + Math.sin(a) * 8, 4, 2, 5.5);
+    const b = a + 2.4 + rng(); spawnA('jabali', c.x + Math.cos(b) * 12, c.y + Math.sin(b) * 12, 1, 2, 9);
+  }
+  for (let i = 0; i < 6; i++) { const p = rnd(); spawnA('oveja', p.x, p.y, 2 + Math.floor(rng() * 2), 1.8, 12); }
+  for (let i = 0; i < 3; i++) { const p = rnd(); spawnA('jabali', p.x, p.y, 1, 2, 14); }
+  for (let i = 0; i < 3; i++) { const p = rnd(); spawnA('lobo', p.x, p.y, 2, 1.8, 17); }
 }
 
 function adjacentFree(b, n) {
@@ -290,7 +316,7 @@ function pathToPoint(u, x, y) {
 }
 function pathToEnt(u, e) {
   let p;
-  if (e.kind === 'unit') {
+  if (mob(e)) {
     const gx = ttx(e), gy = tty(e);
     p = astar(ttx(u), tty(u), (a, b) => Math.max(Math.abs(a - gx), Math.abs(b - gy)) <= 1, gx, gy);
     p.push({ x: e.x, y: e.y });
@@ -304,7 +330,7 @@ function pathToEnt(u, e) {
 }
 function closestOnRect(x, y, e) { return { x: clamp(x, e.tx * T, (e.tx + e.size) * T), y: clamp(y, e.ty * T, (e.ty + e.size) * T) }; }
 function distTo(u, e) {
-  if (e.kind === 'unit') return Math.max(0, hyp(u.x - e.x, u.y - e.y) - 2 * R);
+  if (mob(e)) return Math.max(0, hyp(u.x - e.x, u.y - e.y) - 2 * R);
   const c = closestOnRect(u.x, u.y, e); return hyp(u.x - c.x, u.y - c.y);
 }
 const TOUCH = 26;
@@ -351,14 +377,15 @@ function nearestDrop(o, rt, x, y) {
 }
 function canSee(o, e) {
   if (o === 1 || e.owner === o) return true;
-  if (e.kind === 'unit') return G.vis[tty(e) * MW + ttx(e)] === 1;
+  if (mob(e)) return G.vis[tty(e) * MW + ttx(e)] === 1;
   for (let y = 0; y < e.size; y++) for (let x = 0; x < e.size; x++) if (G.vis[(e.ty + y) * MW + e.tx + x]) return true;
   return false;
 }
 function nearestEnemy(u, rad, withBuildings) {
   let best = null, bd = rad;
   for (const e of G.ents) {
-    if (e.dead || e.owner < 0 || e.owner === u.owner) continue;
+    if (e.dead || e.owner === u.owner) continue;
+    if (e.owner < 0 && !(e.kind === 'animal' && D[e.type].aggro)) continue;
     if (e.kind === 'building' && !withBuildings) continue;
     if (!canSee(u.owner, e)) continue;
     let d = distTo(u, e); if (e.kind === 'building') d += 40;
@@ -406,6 +433,7 @@ function update(dt) {
   for (const e of G.ents) {
     if (e.dead) continue;
     if (e.kind === 'unit') updUnit(e, dt);
+    else if (e.kind === 'animal') updAnimal(e, dt);
     else if (e.kind === 'building') updBuilding(e, dt);
   }
   separate();
@@ -464,6 +492,58 @@ function updUnit(u, dt) {
   updUnitOrder(u, dt, d);
   animTick(u, dt);
 }
+// ---------------------------------------------------------------- fauna
+function updAnimal(a, dt) {
+  const d = D[a.type];
+  a.cdT -= dt; a.repT -= dt; a.scanT -= dt; a.stT -= dt; a.moving = false; a.act = null;
+  if (a.hitT > 0) a.hitT -= dt;
+  if (d.aggro && a.st !== 'fight' && a.scanT <= 0) { // el lobo ataca a quien entra en su territorio
+    a.scanT = .5; let best = null, bd = d.sight * T;
+    for (const e of G.ents) if (e.kind === 'unit' && !e.dead) { const dd = hyp(e.x - a.x, e.y - a.y); if (dd < bd && hyp(e.x - a.home.x, e.y - a.home.y) < 9 * T) { bd = dd; best = e; } }
+    if (best) { a.st = 'fight'; a.target = best; a.path = []; }
+  }
+  if (a.st === 'fight') {
+    const t = a.target; a.spdK = 1;
+    if (!alive(t) || hyp(t.x - a.home.x, t.y - a.home.y) > 11 * T) { a.st = 'idle'; a.target = null; a.stT = 1.5; a.path = []; }
+    else if (distTo(a, t) <= d.range + 4) {
+      a.path = []; lookAt(a, t); a.act = 'bite';
+      if (a.cdT <= 0) { a.cdT = d.cd; a.actT = 0; damage(t, d.atk, a); }
+    } else { if (!a.path.length || a.repT <= 0) { pathToEnt(a, t); a.repT = .7; } moveAlong(a, dt); }
+  } else if (a.st === 'flee') {
+    if (a.stT <= 0 || !moveAlong(a, dt)) { a.st = 'idle'; a.stT = 1 + Math.random() * 3; a.path = []; }
+  } else {
+    a.spdK = .4;
+    if (a.path.length) moveAlong(a, dt);
+    else if (a.stT <= 0) {
+      a.stT = 3 + Math.random() * 6;
+      const an = Math.random() * 6.283, r = (.8 + Math.random() * 2.5) * T, x = a.home.x + Math.cos(an) * r, y = a.home.y + Math.sin(an) * r;
+      if (walkPx(x, y)) pathToPoint(a, x, y);
+    }
+  }
+  animTick(a, dt);
+}
+function animalHit(a, src) {
+  const d = D[a.type];
+  if (d.flee) {
+    const dx = a.x - src.x, dy = a.y - src.y, n = hyp(dx, dy) || 1;
+    const x = clamp(a.x + dx / n * 4 * T, T, (MW - 1) * T), y = clamp(a.y + dy / n * 4 * T, T, (MH - 1) * T);
+    a.st = 'flee'; a.stT = 2.2; a.spdK = 1; a.home = { x, y }; pathToPoint(a, x, y);
+  } else if (mob(src)) { a.st = 'fight'; a.target = src; a.path = []; a.home = { x: a.x, y: a.y }; }
+}
+function animalDie(a) {
+  const d = D[a.type], dir = dirIndex(a.sdx, a.sdy);
+  let r = null;
+  if (d.food > 0) {
+    const x0 = ttx(a), y0 = tty(a);
+    for (let rr = 0; rr <= 2 && !r; rr++) for (let dy = -rr; dy <= rr && !r; dy++) for (let dx = -rr; dx <= rr && !r; dx++)
+      if (Math.max(Math.abs(dx), Math.abs(dy)) === rr && free(x0 + dx, y0 + dy)) r = mkRes('carne', x0 + dx, y0 + dy);
+  }
+  if (r) { r.amount = r.max = d.food; r.aset = a.type; r.adir = dir; r.px = a.x; r.py = a.y; r.t0 = G.t; }
+  else G.fx.push({ k: 'corpse', x: a.x, y: a.y, t: 0, life: 9, set: a.type, dir, o: -1 });
+  for (const u of G.ents) if (u.kind === 'unit' && !u.dead && u.order && u.order.target === a) {
+    if (r && u.type === 'recolector') orderGather(u, r); else endAttack(u);
+  }
+}
 function updUnitOrder(u, dt, d) {
   const o = u.order;
   // adquisición automática de objetivos
@@ -500,7 +580,7 @@ function updUnitOrder(u, dt, d) {
         }
       } else {
         if (ord.back && ord.back.t === 'amove' && distTo(u, t) > d.sight * T * 1.8) { endAttack(u); break; }
-        if (!u.path.length || u.repT <= 0) { pathToEnt(u, t); u.repT = t.kind === 'unit' ? 0.8 : 3; }
+        if (!u.path.length || u.repT <= 0) { pathToEnt(u, t); u.repT = mob(t) ? 0.8 : 3; }
         moveAlong(u, dt);
       }
       break;
@@ -594,17 +674,17 @@ function endAttack(u) {
 }
 function moveAlong(u, dt) {
   if (!u.path.length) return false;
-  const p = u.path[0], dx = p.x - u.x, dy = p.y - u.y, d = hyp(dx, dy), st = D[u.type].speed * dt;
+  const p = u.path[0], dx = p.x - u.x, dy = p.y - u.y, d = hyp(dx, dy), st = D[u.type].speed * (u.spdK || 1) * dt;
   if (d > .5) { u.wdx = dx / d; u.wdy = dy / d; }
   u.moving = true; u.working = false; u.act = null;
   const x0 = u.x, y0 = u.y;
   if (d <= st) { tryMove(u, p.x, p.y); u.path.shift(); }
   else tryMove(u, u.x + dx / d * st, u.y + dy / d * st);
-  u.anim += hyp(u.x - x0, u.y - y0) / (u.type === 'jinete' ? 17 : 10.5) * Math.PI;
+  const mv = hyp(u.x - x0, u.y - y0); u.anim += mv / (u.type === 'jinete' ? 17 : 10.5) * Math.PI; u.walkD = (u.walkD || 0) + mv;
   return true;
 }
 function lookAt(u, e) { const dx = e.x - u.x, dy = e.y - u.y, d = hyp(dx, dy); if (d > 1) { u.wdx = dx / d; u.wdy = dy / d; } }
-const IMPACT = { chop: .68, mine: .68, hoe: .68, hammer: .6 };
+const IMPACT = { chop: .68, mine: .68, hoe: .68, hammer: .7 };
 function animTick(u, dt) {
   // giro suave hacia la dirección deseada (en pantalla)
   const tx = u.wdx - u.wdy, ty = (u.wdx + u.wdy) / 2, n = hyp(tx, ty) || 1, k = Math.min(1, dt * 9);
@@ -652,16 +732,18 @@ function damage(t, amt, src) {
   if (onScreen(t)) SFX.hit();
   if (t.owner === 0 && G.t - G.alertT > 20) { G.alertT = G.t; SFX.alarm(); toast('¡Nos atacan!'); G.ping = { x: t.x, y: t.y, t: G.t }; }
   if (t.owner === 1 && src && alive(src)) G.ai.threat = src;
-  if (t.kind === 'unit' && alive(src) && src.kind === 'unit') {
+  if (t.kind === 'animal' && alive(src)) animalHit(t, src);
+  if (t.kind === 'unit' && alive(src) && mob(src)) {
     if (D[t.type].military && (!t.order || t.order.t === 'move' && t.owner === 1)) setOrder(t, { t: 'attack', target: src });
     // aliados cercanos acuden
     for (const a of G.ents) if (a.kind === 'unit' && a.owner === t.owner && !a.dead && D[a.type].military && !a.order && hyp(a.x - t.x, a.y - t.y) < 6 * T) setOrder(a, { t: 'attack', target: src });
   }
   if (t.hp <= 0) {
     removeEnt(t);
-    G.stats.lost[t.owner]++; if (src && src.owner >= 0) G.stats.killed[src.owner]++;
-    if (t.kind === 'building') G.fx.push({ k: 'ruin', x: t.x, y: t.y, t: 0, life: 12, s: t.size, o: t.owner });
-    else G.fx.push({ k: 'corpse', x: t.x, y: t.y, t: 0, life: 9, type: t.type, o: t.owner, lk: looks(t), era: G.era[t.owner], fx: t.sdx >= 0 ? 1 : -1 });
+    if (t.owner >= 0) { G.stats.lost[t.owner]++; if (src && src.owner >= 0) G.stats.killed[src.owner]++; }
+    if (t.kind === 'animal') animalDie(t);
+    else if (t.kind === 'building') G.fx.push({ k: 'ruin', x: t.x, y: t.y, t: 0, life: 12, s: t.size, o: t.owner });
+    else G.fx.push({ k: 'corpse', x: t.x, y: t.y, t: 0, life: 9, type: t.type, o: t.owner, lk: looks(t), era: G.era[t.owner], fx: t.sdx >= 0 ? 1 : -1, set: unitSetName(t), dir: dirIndex(t.sdx, t.sdy) });
     if (t.kind === 'building') for (const q of t.queue) refund(t.owner, QD(q.type).cost);
   }
 }
@@ -897,18 +979,22 @@ function renderChunk(cx, cy) {
   }
   c.restore();
   // detalles verticales en coordenadas isométricas: hierba, flores, piedritas, ondas de arena
-  const dark = new Path2D(), light = new Path2D(), mid = new Path2D(), ripple = new Path2D();
+  const dark = new Path2D(), light = new Path2D(), mid = new Path2D(), ripple = new Path2D(), deco = [];
   for (let i = 0; i < tiles.length; i += 2) {
     const x = tiles[i], y = tiles[i + 1], t = at(x, y);
     if (t === 0) {
-      for (let k = 0; k < 26; k++) {
+      for (let k = 0, nk = SPR.ok ? 12 : 26; k < nk; k++) {
         const wx = (x + hash(x, y, 20 + k)) * T, wy = (y + hash(x, y, 60 + k)) * T, sx = isoX(wx, wy), sy = isoY(wx, wy), h = hash(x, y, 100 + k);
         const p = h < .45 ? dark : h < .8 ? mid : light, len = 2.5 + h * 4;
         p.moveTo(sx, sy); p.quadraticCurveTo(sx + (h - .5) * 2, sy - len * .6, sx + (h - .5) * 5, sy - len);
         if (k % 3 === 0) { p.moveTo(sx + 1, sy); p.lineTo(sx + 2 + h * 2, sy - len * .7); }
       }
       const f = hash(x, y, 200);
-      if (f < .18) { const wx = (x + hash(x, y, 201)) * T, wy = (y + hash(x, y, 202)) * T, sx = isoX(wx, wy), sy = isoY(wx, wy); for (let k = 0; k < 3; k++) { c.fillStyle = ['#f3df72', '#f2a1c6', '#ffffff', '#c9a0f0'][(x + y + k) % 4]; c.beginPath(); c.arc(sx + k * 3 - 3, sy - (k % 2) * 2, 1.3, 0, 7); c.fill(); } }
+      if (SPR.ok && SPR.sets.flora) {
+        if (f < .3) { const wx = (x + hash(x, y, 201)) * T, wy = (y + hash(x, y, 202)) * T, q = hash(x, y, 205);
+          deco.push([f < .11 ? 'flower' + Math.floor(q * 5) : f < .14 ? 'fern0' : f < .155 ? 'mush' + Math.floor(q * 2) : f < .19 ? 'wheat0' : 'grass' + Math.floor(q * 3), isoX(wx, wy), isoY(wx, wy)]); }
+        if (hash(x, y, 206) < .22) { const wx = (x + hash(x, y, 207)) * T, wy = (y + hash(x, y, 208)) * T; deco.push(['grass' + Math.floor(hash(x, y, 209) * 3), isoX(wx, wy), isoY(wx, wy)]); }
+      } else if (f < .18) { const wx = (x + hash(x, y, 201)) * T, wy = (y + hash(x, y, 202)) * T, sx = isoX(wx, wy), sy = isoY(wx, wy); for (let k = 0; k < 3; k++) { c.fillStyle = ['#f3df72', '#f2a1c6', '#ffffff', '#c9a0f0'][(x + y + k) % 4]; c.beginPath(); c.arc(sx + k * 3 - 3, sy - (k % 2) * 2, 1.3, 0, 7); c.fill(); } }
       else if (f < .26) { const wx = (x + hash(x, y, 203)) * T, wy = (y + hash(x, y, 204)) * T, sx = isoX(wx, wy), sy = isoY(wx, wy); ell(c, sx + 1, sy + 1, 3, 1.4, 'rgba(0,0,0,.25)'); ell(c, sx, sy, 2.6, 1.6, '#8d877b'); ell(c, sx - .6, sy - .5, 1.2, .7, '#b9b3a6'); }
     } else if (t === 2) {
       for (let k = 0; k < 4; k++) { const wx = (x + hash(x, y, 300 + k)) * T, wy = (y + hash(x, y, 310 + k)) * T, sx = isoX(wx, wy), sy = isoY(wx, wy); ripple.moveTo(sx - 5, sy); ripple.quadraticCurveTo(sx, sy - 1.5, sx + 5, sy); }
@@ -918,10 +1004,13 @@ function renderChunk(cx, cy) {
     }
   }
   c.lineCap = 'round'; c.lineWidth = 1;
-  c.strokeStyle = 'rgba(36,72,22,.6)'; c.stroke(dark);
-  c.strokeStyle = 'rgba(96,140,52,.55)'; c.stroke(mid);
-  c.strokeStyle = 'rgba(176,210,110,.5)'; c.stroke(light);
+  const ga = SPR.ok ? .6 : 1;
+  c.strokeStyle = `rgba(36,72,22,${.6 * ga})`; c.stroke(dark);
+  c.strokeStyle = `rgba(96,140,52,${.55 * ga})`; c.stroke(mid);
+  c.strokeStyle = `rgba(176,210,110,${.5 * ga})`; c.stroke(light);
   c.strokeStyle = 'rgba(130,100,60,.28)'; c.stroke(ripple);
+  deco.sort((a, b) => a[2] - b[2]);
+  for (const [nm, sx, sy] of deco) drawSprItem(nm, sx, sy, c);
   // grano general solo sobre lo pintado
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop';
   c.fillStyle = c.createPattern(grainCv, 'repeat'); c.fillRect(0, 0, cv.width, cv.height);
@@ -1236,6 +1325,19 @@ function resSprite(e, frac) {
   const key = e.type === 'arbusto' ? `r-arbusto-${e.v}-${Math.ceil(frac * 10)}` : `r-${e.type}-${v}`;
   return sprite(key, 46, 72, 23, 60, g => e.type === 'arbol' ? drawTree(g, v) : e.type === 'arbusto' ? drawBush(g, e.v, frac) : drawRock(g, e.v));
 }
+function floraName(e, frac) {
+  if (e.type === 'arbol') {
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => inb(e.tx + dx, e.ty + dy) && G.ter[(e.ty + dy) * MW + e.tx + dx] !== 0) || G.ter[e.ty * MW + e.tx] === 2;
+    if (near) return 'palm' + (e.v % 2);
+    const zone = Math.sin(e.tx * .19 + 1.3) + Math.cos(e.ty * .23 - .7) + Math.sin((e.tx + e.ty) * .11);
+    const h = (e.id * 2654435761 >>> 0) % 1000 / 1000;
+    if (zone > .9) return 'pine' + (e.v % 4);
+    if (h < .12) return 'birch' + (e.v % 2);
+    return 'tree' + ((e.v + e.tx) % 5);
+  }
+  if (e.type === 'arbusto') return 'bush' + (e.v % 2) + '_' + (frac > .66 ? 3 : frac > .33 ? 2 : 1);
+  return 'rocks' + (e.v % 2);
+}
 // --- personas con esqueleto y animación procedural
 const SKIN = ['#e6bb94', '#d2a074', '#b27c52', '#8e5c38'], HAIR = ['#2a1a10', '#4a2e18', '#6e4222', '#17110c', '#8a5a2e'];
 function looks(u) {
@@ -1440,7 +1542,62 @@ function drawHorse(c, s) {
   c.restore();
   return bob;
 }
+// ---------------------------------------------------------------- sprites 3D pre-renderizados (modelos CC0 de Quaternius renderizados con Blender)
+const SPR = { sets: {}, pending: 0, ok: false, failed: false };
+function sprLoad() {
+  const data = window.SPRDATA; if (!data) return;
+  const img = f => { const im = new Image(); SPR.pending++; im.onload = () => { if (--SPR.pending === 0) sprReady(); }; im.onerror = () => { SPR.failed = true; if (--SPR.pending === 0) sprReady(); }; im.src = 'spr/' + f; return im; };
+  for (const [name, d] of Object.entries(data)) SPR.sets[name] = { d, img: d.files.map(img), team: (d.team || []).map(fs => fs.map(img)) };
+}
+function sprReady() { SPR.ok = !SPR.failed; if (SPR.ok) chunks.clear(); }
+// dirección en pantalla -> índice 0..7 (0 = +x del mundo, abajo a la derecha; sentido horario en pantalla)
+function dirIndex(sx, sy) { const wx = sy + sx / 2, wy = sy - sx / 2; return ((Math.round(Math.atan2(wy, wx) / (Math.PI / 4)) % 8) + 8) % 8; }
+const MIRROR = [[2, 1], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [4, 1], [3, 1]];
+// dibuja el cuadro fi de una animación; x,y = punto de apoyo en coordenadas iso
+function drawSprFrame(S, anim, dir, fi, x, y, team) {
+  const A = S.d.anims[anim]; if (!A) return false;
+  let sd = dir, flip = 0; if (!A.f[dir]) [sd, flip] = MIRROR[dir];
+  const fl = A.f[sd]; if (!fl) return false;
+  const i = ((fi % A.n) + A.n) % A.n, fr = fl[i]; if (!fr) return false;
+  const K = S.d.K, im = S.img[fr[0]];
+  ctx.save(); ctx.translate(x, y); if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(im, fr[1], fr[2], fr[3], fr[4], -fr[5] / K, -fr[6] / K, fr[3] / K, fr[4] / K);
+  const o = A.o && A.o[sd] && A.o[sd][i];
+  if (o && team >= 0 && S.team[team]) ctx.drawImage(S.team[team][o[0]], o[1], o[2], o[3], o[4], (o[5] - fr[5]) / K, (o[6] - fr[6]) / K, o[3] / K, o[4] / K);
+  ctx.restore(); return true;
+}
+function drawSprItem(name, x, y, g = ctx) {
+  const S = SPR.sets.flora; if (!S) return false;
+  const it = S.d.items[name]; if (!it) return false;
+  const K = S.d.K; g.drawImage(S.img[it[0]], it[1], it[2], it[3], it[4], x - it[5] / K, y - it[6] / K, it[3] / K, it[4] / K);
+  return true;
+}
+const STRIDE = { recolector: 23, lancero: 23, hondero: 23, jinete: 52, oveja: 14, jabali: 15, lobo: 22 };
+const PEAK = { man: .38, fem: .38, lancero_e1: .3, lancero_e2: .3, hondero: .62, jinete: .3 };
+function unitSetName(u) {
+  if (u.type === 'recolector') return looks(u).fem ? 'fem' : 'man';
+  if (u.type === 'lancero') return G.era[u.owner] >= 2 ? 'lancero_e2' : 'lancero_e1';
+  return u.type;
+}
+function drawUnitSpr(u) {
+  const name = unitSetName(u), S = SPR.sets[name]; if (!S || !SPR.ok) return false;
+  const A = S.d.anims; let anim = 'idle', k = 0;
+  if (u.act && ACT[u.act] && A[u.act]) { anim = u.act; k = (u.actT % ACT[u.act]) / ACT[u.act]; }
+  else if ((u.act === 'thrust' || u.act === 'sling') && A.attack) { const cd = D[u.type].cd; anim = 'attack'; k = ((u.actT % cd) / cd + (PEAK[name] || 0)) % 1; }
+  else if (u.moving) { anim = u.carry && A['walk_' + u.carryRes] ? 'walk_' + u.carryRes : 'walk'; k = ((u.walkD || 0) / (STRIDE[u.type] || 23)) % 1; }
+  else { k = (G.t * .3 + looks(u).seed * .37) % 1; }
+  const n = A[anim].n, dir = dirIndex(u.sdx, u.sdy);
+  return drawSprFrame(S, anim, dir, Math.floor(k * n), isoX(u.x, u.y), isoY(u.x, u.y), u.owner);
+}
 function drawUnit(u) {
+  if (SPR.ok) {
+    ctx.save();
+    ell(ctx, isoX(u.x, u.y) + 1, isoY(u.x, u.y) + .5, u.type === 'jinete' ? 13 : 7, u.type === 'jinete' ? 4.5 : 3, 'rgba(0,0,0,.28)');
+    if (u.hitT > 0) ctx.globalAlpha = .55 + Math.sin(G.t * 60) * .2;
+    const ok = drawUnitSpr(u);
+    ctx.restore();
+    if (ok) return;
+  }
   const lk = looks(u), era = G.era[u.owner];
   const n = hyp(u.sdx, u.sdy) || 1;
   const s = { lk, o: u.owner, era, type: u.type, dx: u.sdx / n, dy: u.sdy / n, walk: u.anim, moving: u.moving, act: u.act, actT: u.actT || 0,
@@ -1453,7 +1610,44 @@ function drawUnit(u) {
   else drawPerson(ctx, s);
   ctx.restore();
 }
+const ACOL = { oveja: ['#e8e2d4', '#3a3430'], jabali: ['#6a4a34', '#2e2018'], lobo: ['#8a8984', '#4a4846'] };
+function drawAnimal(a) {
+  const ix = isoX(a.x, a.y), iy = isoY(a.x, a.y), S = SPR.sets[a.type];
+  ctx.save();
+  ell(ctx, ix + 1, iy + .5, a.type === 'oveja' ? 6.5 : 8, 2.8, 'rgba(0,0,0,.26)');
+  if (a.hitT > 0) ctx.globalAlpha = .6;
+  let ok = false;
+  if (S && SPR.ok) {
+    const A = S.d.anims; let anim = 'idle', k;
+    if (a.act === 'bite' && A.attack) { anim = 'attack'; k = Math.min(.99, a.actT / D[a.type].cd); }
+    else if (a.moving) { const run = a.st !== 'idle' && A.run; anim = run ? 'run' : 'walk'; k = ((a.walkD || 0) / ((STRIDE[a.type] || 16) * (run ? 1.8 : 1))) % 1; }
+    else k = (G.t * .2 + a.id * .37) % 1;
+    ok = drawSprFrame(S, anim, dirIndex(a.sdx, a.sdy), Math.floor(k * A[anim].n), ix, iy, -1);
+  }
+  if (!ok) { // figura simple si no hay sprites
+    const c = ACOL[a.type], fx = a.sdx >= 0 ? 1 : -1, b = a.moving ? Math.sin(a.anim * 2) : 0;
+    ctx.translate(ix, iy); ctx.fillStyle = c[1]; for (const lx of [-4, -2, 3, 5]) ctx.fillRect(lx * fx - .6, -5 + Math.abs(b) * .5, 1.3, 5);
+    ell(ctx, 0, -7, 7, 3.6, c[0]); ell(ctx, 7 * fx, -9, 2.6, 2.1, a.type === 'oveja' ? c[1] : c[0]);
+  }
+  ctx.restore();
+}
+function drawCarcass(r) {
+  const S = SPR.sets[r.aset], ix = isoX(r.px, r.py), iy = isoY(r.px, r.py);
+  ctx.save(); ctx.globalAlpha = .5 + .5 * r.amount / r.max;
+  ell(ctx, ix, iy + 1, 9, 3.2, 'rgba(70,20,12,.35)');
+  if (!(S && SPR.ok && drawSprFrame(S, 'death', r.adir, Math.min(S.d.anims.death.n - 1, Math.floor((G.t - r.t0) / .9 * S.d.anims.death.n)), ix, iy, -1))) {
+    const c = ACOL[r.aset] || ACOL.oveja; ctx.translate(ix, iy); ell(ctx, 0, -3, 7, 3, c[0]); ctx.fillStyle = c[1]; ctx.fillRect(-4, -4, 9, 1.2);
+  }
+  ctx.restore();
+}
 function drawCorpse(f) {
+  if (SPR.ok && f.set && SPR.sets[f.set] && SPR.sets[f.set].d.anims.death) {
+    const S = SPR.sets[f.set], n = S.d.anims.death.n, k = f.t / f.life;
+    ctx.save(); ctx.globalAlpha = k > .8 ? (1 - k) / .2 : 1;
+    if (f.t > .8) ell(ctx, isoX(f.x, f.y), isoY(f.x, f.y) + 1, 9, 3.2, 'rgba(70,20,12,' + Math.min(.35, (f.t - .8) * .5) + ')');
+    drawSprFrame(S, 'death', f.dir, Math.min(n - 1, Math.floor(f.t / .9 * n)), isoX(f.x, f.y), isoY(f.x, f.y), f.o);
+    ctx.restore(); return;
+  }
   const k = f.t / f.life, ix = isoX(f.x, f.y), iy = isoY(f.x, f.y);
   ctx.save(); ctx.translate(ix, iy); ctx.globalAlpha = k > .8 ? (1 - k) / .2 : 1;
   ell(ctx, 0, 1, 10, 3.5, 'rgba(70,20,12,.35)');
@@ -1499,7 +1693,7 @@ function render() {
   }
   for (const e of G.sel) {
     ctx.strokeStyle = e.owner === 0 ? '#fff6a0' : e.owner === 1 ? '#ff7a6a' : '#e0e0e0'; ctx.lineWidth = 1.6 / z;
-    if (e.kind === 'unit') { ctx.beginPath(); ctx.arc(e.x, e.y, e.type === 'jinete' ? 12 : 9, 0, 7); ctx.stroke(); }
+    if (mob(e)) { ctx.beginPath(); ctx.arc(e.x, e.y, e.type === 'jinete' ? 12 : 9, 0, 7); ctx.stroke(); }
     else { ctx.strokeRect(e.tx * T + 1, e.ty * T + 1, e.size * T - 2, e.size * T - 2); }
   }
   if (G.mark && G.t - G.mark.t < 0.6) {
@@ -1525,6 +1719,7 @@ function render() {
     const ix = isoX(e.x, e.y), iy = isoY(e.x, e.y), m = e.kind === 'building' ? e.size * T * 1.2 : 50;
     if (ix < vx0 - m || ix > vx1 + m || iy < vy0 - m || iy > vy1 + m * 2.5) continue;
     if (e.kind === 'unit') { if (e.owner === 1 && !canSee(0, e)) continue; }
+    else if (e.kind === 'animal') { if (!canSee(0, e)) continue; }
     else if (!isExplored(e)) continue;
     list.push(e);
   }
@@ -1536,6 +1731,8 @@ function render() {
   for (const e of list) {
     const ix = isoX(e.x, e.y), iy = isoY(e.x, e.y);
     if (e.kind === 'res') {
+      if (e.type === 'carne') { drawCarcass(e); continue; }
+      if (SPR.ok && drawSprItem(floraName(e, e.amount / D[e.type].amount), ix, iy)) continue;
       const s = resSprite(e, e.amount / D[e.type].amount);
       if (e.type === 'arbol') { ctx.save(); ctx.translate(ix, iy); ctx.transform(1, 0, Math.sin(G.t * 1.1 + e.id * 1.7) * .035 + Math.sin(G.t * 2.7 + e.id) * .01, 1, 0, 0); ctx.drawImage(s.c, -s.ox, -s.oy, s.w, s.h); ctx.restore(); }
       else ctx.drawImage(s.c, ix - s.ox, iy - s.oy, s.w, s.h);
@@ -1554,7 +1751,8 @@ function render() {
         for (let i = 0; i < 3; i++) { const k = (G.t * .4 + i / 3) % 1; ctx.globalAlpha = .35 * (1 - k); ell(ctx, ix + 4 + k * 10, iy - 70 - k * 30, 4 + k * 6, 3 + k * 5, '#d8d4cc'); }
         ctx.globalAlpha = 1;
       }
-    } else drawUnit(e);
+    } else if (e.kind === 'animal') drawAnimal(e);
+    else drawUnit(e);
   }
   // fantasma del edificio a colocar
   if (G.place && G.place.tx !== undefined) {
@@ -1595,6 +1793,7 @@ function render() {
     if (!sel && e.hp >= e.maxHp && (e.kind !== 'building' || e.built)) continue;
     const ix = isoX(e.x, e.y), iy = isoY(e.x, e.y);
     if (e.kind === 'unit') hpBar(ix, iy - (e.type === 'jinete' ? 44 : 38), 18, e.hp / e.maxHp, e.owner);
+    else if (e.kind === 'animal') hpBar(ix, iy - 26, 14, e.hp / e.maxHp, -1);
     else hpBar(ix, iy - (D[e.type].farm ? 20 : SPR_H[e.type] * .75), e.size * T * .8, e.hp / e.maxHp, e.owner);
   }
   for (const f of G.fx) if (f.k === 'txt') {
@@ -1626,7 +1825,8 @@ function renderMini() {
   mctx.drawImage(miniTer, 0, 0);
   for (const e of G.ents) {
     if (e.dead) continue;
-    if (e.kind === 'res') { if (!G.exp[e.ty * MW + e.tx]) continue; mctx.fillStyle = e.type === 'arbol' ? '#1d4a1a' : e.type === 'arbusto' ? '#c83545' : '#c8c8d0'; mctx.fillRect(e.tx, e.ty, 1, 1); continue; }
+    if (e.kind === 'res') { if (!G.exp[e.ty * MW + e.tx]) continue; mctx.fillStyle = e.type === 'arbol' ? '#1d4a1a' : e.type === 'piedra' ? '#c8c8d0' : '#c83545'; mctx.fillRect(e.tx, e.ty, 1, 1); continue; }
+    if (e.kind === 'animal') { if (!canSee(0, e)) continue; mctx.fillStyle = '#f0e6c8'; mctx.fillRect(e.x / T - .7, e.y / T - .7, 1.4, 1.4); continue; }
     if (e.owner === 1 && (e.kind === 'unit' ? !canSee(0, e) : !isExplored(e))) continue;
     mctx.fillStyle = e.owner === 0 ? '#5aa0ff' : '#ff5a44';
     if (e.kind === 'building') mctx.fillRect(e.tx, e.ty, e.size, e.size);
@@ -1642,7 +1842,9 @@ function renderMini() {
 // ---------------------------------------------------------------- interfaz
 let toastT = null;
 function toast(s) { const t = $('toast'); t.textContent = s; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 2200); }
-function show(id) { ['menu', 'help', 'pause', 'end'].forEach(s => $(s).classList.toggle('hide', s !== id)); const game = id === null || id === 'pause'; ['top', 'side', 'panel', 'mini'].forEach(s => $(s).classList.toggle('hide', !game || !G)); }
+function show(id) {
+  ['menu', 'help', 'credits', 'pause', 'end'].forEach(s => $(s).classList.toggle('hide', s !== id));
+  if (id === 'menu') { $('mMain').classList.remove('hide'); $('mDiff').classList.add('hide'); } const game = id === null || id === 'pause'; ['top', 'side', 'panel', 'mini'].forEach(s => $(s).classList.toggle('hide', !game || !G)); }
 const fmtTime = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 let lastSig = '';
 function updateUI() {
@@ -1661,6 +1863,7 @@ function updateUI() {
     const e = sel[0], d = D[e.type];
     let h = `<div class="nm">${d.ic || ''} ${d.name}${e.owner === 1 ? ' (enemigo)' : ''}</div>`;
     if (e.kind === 'res') h += `Quedan ${e.amount} de ${RES_NM[d.res]} ${RES_IC[d.res]}`;
+    else if (e.kind === 'animal') h += `<div class="hp"><i style="width:${100 * e.hp / e.maxHp}%"></i></div>${Math.ceil(e.hp)}/${e.maxHp} ❤️` + (d.food ? `<br>Caza: ${d.food} de comida 🍎${d.fights ? '<br>Se defiende: envía varios' : ''}` : '<br>Peligroso: ataca a quien se acerque');
     else {
       h += `<div class="hp"><i style="width:${100 * e.hp / e.maxHp}%"></i></div>${Math.ceil(e.hp)}/${e.maxHp} ❤️`;
       if (e.kind === 'unit') {
@@ -1746,9 +1949,9 @@ function pick(wx, wy, ownOnly) {
   const sp = worldToScreen(wx, wy), tol = 24;
   let best = null, bd = tol;
   for (const e of G.ents) {
-    if (e.dead || e.kind !== 'unit' || (ownOnly && e.owner !== 0)) continue;
-    if (e.owner === 1 && !canSee(0, e)) continue;
-    const p = worldToScreen(e.x, e.y), z = cam.z, hh = (e.type === 'jinete' ? 40 : 34) * z;
+    if (e.dead || !mob(e) || (ownOnly && e.owner !== 0)) continue;
+    if (e.owner !== 0 && !canSee(0, e)) continue;
+    const p = worldToScreen(e.x, e.y), z = cam.z, hh = (e.type === 'jinete' ? 40 : e.kind === 'animal' ? 20 : 34) * z;
     if (Math.abs(p.x - sp.x) > 11 * z + 5 || sp.y > p.y + 5 || sp.y < p.y - hh - 5) continue;
     const d = hyp(p.x - sp.x, (p.y - hh / 2 - sp.y) * .5); if (d < bd) { bd = d; best = e; }
   }
@@ -1760,7 +1963,7 @@ function pick(wx, wy, ownOnly) {
     const e = G.byId.get(G.occ[ty * MW + tx]);
     if (!e || (ownOnly && e.owner !== 0) || !G.exp[ty * MW + tx]) continue;
     if (e.kind === 'building' && !isExplored(e)) continue;
-    const maxH = e.kind === 'res' ? (e.type === 'arbol' ? 50 : 16) : D[e.type].farm ? 6 : SPR_H[e.type] * .6;
+    const maxH = e.kind === 'res' ? (e.type === 'arbol' ? (SPR.ok ? 62 : 50) : e.type === 'piedra' ? 20 : 16) : D[e.type].farm ? 6 : SPR_H[e.type] * .6;
     if (h <= maxH + 6) return e;
   }
   return null;
@@ -1770,7 +1973,7 @@ function command(wx, wy) {
   const units = G.sel.filter(e => alive(e) && e.owner === 0 && e.kind === 'unit');
   if (!units.length) return false;
   const hit = pick(wx, wy, false);
-  if (hit && hit.owner === 1) { units.forEach(u => orderAttack(u, hit)); G.mark = { x: hit.x, y: hit.y, t: G.t, c: '#ff5040' }; SFX.cmd(); return true; }
+  if (hit && (hit.owner === 1 || hit.kind === 'animal')) { units.forEach(u => orderAttack(u, hit)); G.mark = { x: hit.x, y: hit.y, t: G.t, c: '#ff5040' }; SFX.cmd(); return true; }
   if (hit && hit.kind === 'res') {
     units.forEach(u => u.type === 'recolector' ? orderGather(u, hit) : orderMove(u, hit.x, hit.y + T));
     G.mark = { x: hit.x, y: hit.y, t: G.t, c: '#a0ff80' }; SFX.cmd(); return true;
@@ -1896,6 +2099,13 @@ $('bQuit').addEventListener('click', () => { G = null; show('menu'); });
 $('bAgain').addEventListener('click', () => { G = null; show('menu'); });
 $('bSpeed').addEventListener('click', () => { G.speed = G.speed === 1 ? 1.5 : G.speed === 1.5 ? 2 : 1; $('bSpeed').textContent = 'x' + G.speed; });
 $('bHelp').addEventListener('click', () => show('help'));
+$('bPlay').addEventListener('click', () => { $('mMain').classList.add('hide'); $('mDiff').classList.remove('hide'); });
+$('bDiffBack').addEventListener('click', () => { $('mDiff').classList.add('hide'); $('mMain').classList.remove('hide'); });
+$('bCred').addEventListener('click', () => show('credits'));
+$('bCredBack').addEventListener('click', () => show('menu'));
+// "Salir" cierra la app en Android; en el navegador no hay nada que cerrar
+if (window.AlborApp && window.AlborApp.exit) $('bExit').addEventListener('click', () => window.AlborApp.exit());
+else $('bExit').classList.add('hide');
 $('bBack').addEventListener('click', () => show('menu'));
 document.querySelectorAll('[data-diff]').forEach(b => b.addEventListener('click', () => {
   beep(1, 0.01, 'sine', 0.0001); // desbloquear audio
@@ -1911,6 +2121,7 @@ function resize() {
   mini.style.width = ms + 'px'; mini.style.height = ms / 2 + 'px'; $('panel').style.right = (ms + 14) + 'px';
 }
 addEventListener('resize', resize); resize();
+sprLoad();
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -1930,5 +2141,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__albor = { get G() { return G; }, newGame, update, aiTick, cam, command, tapAt, worldToScreen: (x, y) => worldToScreen(x, y), mkBuilding, mkUnit, centerOn: e => centerOn(e), reveal: () => { G.noFog = true; G.exp.fill(1); G.vis.fill(1); fogCtx.clearRect(0, 0, MW, MH); } };
+window.__albor = { SPR, get G() { return G; }, newGame, update, aiTick, cam, command, tapAt, mkAnimal, damage, pick, show, worldToScreen: (x, y) => worldToScreen(x, y), mkBuilding, mkUnit, centerOn: e => centerOn(e), reveal: () => { G.noFog = true; G.exp.fill(1); G.vis.fill(1); fogCtx.clearRect(0, 0, MW, MH); } };
 })();

@@ -1,6 +1,6 @@
 # Albor: Clanes del Río
 
-Juego de estrategia en tiempo real para Android, hecho por fans y para fans del género de estrategia histórica de los años 90. Se juega en vista isométrica 2.5D, con personas animadas por esqueleto (caminan, talan, pican, cosechan, construyen, luchan y caen) y terreno en alta resolución. Los edificios cambian de aspecto en cada era (paja y madera, adobe, piedra y teja). Es un juego **original**: el código, los nombres, el arte (dibujado por código) y los sonidos (sintetizados) son propios.
+Juego de estrategia en tiempo real para Android, hecho por fans y para fans del género de estrategia histórica de los años 90. Se juega en vista isométrica 2.5D, con personas animadas por esqueleto (caminan, talan, pican, cosechan, construyen, luchan y caen) y terreno en alta resolución. Los edificios cambian de aspecto en cada era (paja y madera, adobe, piedra y teja). Las personas, animales y la vegetación son modelos 3D de dominio público (CC0, de Quaternius) renderizados como sprites isométricos de 8 direcciones con Blender. Es un juego **original**: el código, los nombres, los edificios (dibujados por código) y los sonidos (sintetizados) son propios.
 
 ## Cómo jugar
 
@@ -17,6 +17,7 @@ Juego de estrategia en tiempo real para Android, hecho por fans y para fans del 
 | Jinete (Era III) | 80 🍎 50 🪨 | Rápido y fuerte |
 
 Edificios: Gran Hogar, Choza (+5 población), Granja, Almacén, Cuartel, Atalaya (Era II).
+Fauna: ovejas salvajes y jabalíes se cazan para obtener comida (el jabalí se defiende); los lobos atacan a quien entra en su territorio.
 Mejoras: Herramientas, Arado, Puntas de bronce, Escudos reforzados.
 
 La IA (Clan de la Ceniza) recolecta, construye, avanza de era, investiga mejoras y ataca en oleadas. Tiene tres dificultades.
@@ -28,6 +29,10 @@ Cada cambio en `main` compila el APK con GitHub Actions y lo publica en **Releas
 ## Probar en el navegador
 
 Abre `app/src/main/assets/www/index.html` en cualquier navegador. En computadora: clic izquierdo selecciona, clic derecho da órdenes, flechas/WASD mueven la cámara.
+
+## Sprites 3D
+
+Los scripts de `tools/sprites/` generan los sprites con Blender (`bpy`) a partir de los packs CC0 de Quaternius: `render_human.py` (aldeanos y soldados), `render_animal.py` (animales y jinete), `render_flora.py` (vegetación y rocas), `render_menu.py` (ilustración del menú); `pack.py`, `pack_static.py` y `mkdata.py` empaquetan los cuadros en atlas (`www/spr/`).
 
 ## Compilar localmente
 
