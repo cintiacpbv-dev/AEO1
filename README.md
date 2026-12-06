@@ -1,6 +1,6 @@
 # Albor: Clanes del Río
 
-Juego de estrategia en tiempo real para Android, hecho por fans y para fans del género de estrategia histórica de los años 90. Es un juego **original**: el código, los nombres, el arte (dibujado por código) y los sonidos (sintetizados) son propios.
+Juego de estrategia en tiempo real para Android, hecho por fans y para fans del género de estrategia histórica de los años 90. Se juega en vista isométrica 2.5D y los edificios cambian de aspecto en cada era (paja y madera, adobe, piedra y teja). Es un juego **original**: el código, los nombres, el arte (dibujado por código) y los sonidos (sintetizados) son propios.
 
 ## Cómo jugar
 
