@@ -301,7 +301,7 @@ function adjacentFree(b, n) {
 
 // ---------------------------------------------------------------- A*
 const gS = new Float32Array(NT), from = new Int32Array(NT), stamp = new Uint32Array(NT), closed = new Uint32Array(NT);
-let curStamp = 0;
+let curStamp = 0, lastReached = true;
 const hF = [], hI = [];
 function hpush(f, i) { hF.push(f); hI.push(i); let k = hF.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (hF[p] <= hF[k]) break; [hF[p], hF[k]] = [hF[k], hF[p]]; [hI[p], hI[k]] = [hI[k], hI[p]]; k = p; } }
 function hpop() {
@@ -332,6 +332,7 @@ function astar(sx, sy, isGoal, hx, hy, limit = 4000) {
       }
     }
   }
+  lastReached = bestH === -1;
   const out = []; let i = best;
   while (i !== s && i >= 0) { out.push({ x: (i % MW + .5) * T, y: (((i / MW) | 0) + .5) * T }); i = from[i]; }
   out.reverse();
@@ -397,6 +398,90 @@ function nearestRes(rt, x, y, maxD = 1e9, o = -2) {
   for (const e of G.ents) if (isSrc(e, rt, o)) { const d = hyp(e.x - x, e.y - y) + (e.kind === 'building' ? farmLoad(e) * 64 : 0); if (d < bd) { bd = d; best = e; } }
   return best;
 }
+// ---------------------------------------------------------------- recolectores hábiles
+const RES_CAP = { arbol: 3, arbusto: 4, piedra: 3, carne: 5 };
+const capOf = e => e.kind === 'building' ? 2 : RES_CAP[e.type] || 3;
+function gatherLoad(o) {
+  const m = new Map();
+  for (const v of G.ents) if (v.kind === 'unit' && !v.dead && v.owner === o && v.order && v.order.t === 'gather' && v.order.target) m.set(v.order.target, (m.get(v.order.target) || 0) + 1);
+  return m;
+}
+const bfsQ = new Int32Array(NT), bfsD = new Uint16Array(NT), bfsS = new Uint32Array(NT); let bfsStamp = 0;
+// fuente más cercana a pie (no en línea recta) y que no esté saturada de recolectores
+function seekRes(u, rt, maxTiles = 22, from = null) {
+  const load = gatherLoad(u.owner), sx = from ? from.tx : ttx(u), sy = from ? from.ty : tty(u);
+  if (!inb(sx, sy)) return null;
+  bfsStamp++; let h = 0, t = 0; const s0 = sy * MW + sx; bfsQ[t++] = s0; bfsS[s0] = bfsStamp; bfsD[s0] = 0;
+  let best = null, bestS = 1e9;
+  while (h < t) {
+    const i = bfsQ[h++], x = i % MW, y = (i / MW) | 0, d = bfsD[i];
+    if (d > maxTiles || d > bestS + 1) break;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy; if (!inb(nx, ny)) continue;
+      const ni = ny * MW + nx;
+      if (passable(nx, ny)) {
+        if (bfsS[ni] === bfsStamp || (dx && dy && (!passable(x + dx, y) || !passable(x, y + dy)))) continue;
+        bfsS[ni] = bfsStamp; bfsD[ni] = d + 1; bfsQ[t++] = ni;
+      } else {
+        const e = G.byId.get(G.occ[ni]);
+        if (!e || e === from || !isSrc(e, rt, u.owner) || (u.bad && u.bad.has(e))) continue;
+        const n = load.get(e) || 0; if (n >= capOf(e)) continue;
+        const sc = d + n * 1.5 + (e.kind === 'building' ? 2 : 0);
+        if (sc < bestS) { bestS = sc; best = e; }
+      }
+    }
+  }
+  return best;
+}
+function builders(b) { let n = 0; for (const v of G.ents) if (v.kind === 'unit' && !v.dead && v.order && v.order.t === 'build' && v.order.target === b) n++; return n; }
+function nearbySite(u, rad) {
+  let best = null, bd = rad * T;
+  for (const b of G.ents) if (b.kind === 'building' && b.owner === u.owner && !b.dead && !b.built) {
+    const n = builders(b); if (n >= (D[b.type].wonder ? 12 : 5)) continue;
+    const d = hyp(b.x - u.x, b.y - u.y) + n * 24; if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+// un recolector sin tarea busca qué hacer: entregar lo que lleva, ayudar en una obra o recolectar
+function autoWork(u, rad = 20) {
+  if (u.carry > 0 && nearestDrop(u.owner, u.carryRes, u.x, u.y)) { setOrder(u, { t: 'return' }); return true; }
+  const site = nearbySite(u, Math.min(rad, 14)); if (site) { orderBuild(u, site); return true; }
+  const cnt = { food: 0, wood: 0, stone: 0 };
+  for (const v of G.ents) if (v.kind === 'unit' && !v.dead && v.owner === u.owner && v.order && v.order.t === 'gather' && alive(v.order.target)) cnt[D[v.order.target.type].res]++;
+  const wt = { food: 1.2, wood: 1, stone: G.era[u.owner] >= 2 ? .6 : .25 };
+  const types = ['food', 'wood', 'stone'].sort((a, b) => cnt[a] / wt[a] - cnt[b] / wt[b]);
+  if (u.lastRt) types.unshift(u.lastRt);
+  for (const rt of new Set(types)) { const r = seekRes(u, rt, rad); if (r) { orderGather(u, r); return true; } }
+  return false;
+}
+// tras terminar una obra: granja → cultivarla; otra obra cerca → ayudar; si no, a recolectar
+function afterBuild(u, b) {
+  u.order = null; u.path = [];
+  if (D[b.type].farm && b.owner === u.owner && farmLoad(b) < 1) { orderGather(u, b); return; }
+  const site = nearbySite(u, 12); if (site) { orderBuild(u, site); return; }
+  if (b.type === 'almacen' || ((D[b.type].drop || []).length && !u.lastRt)) {
+    let r = null, rd = 1e9;
+    for (const rt of ['wood', 'stone', 'food']) { const c = seekRes(u, rt, 8); if (c && hyp(c.x - b.x, c.y - b.y) < rd) { rd = hyp(c.x - b.x, c.y - b.y); r = c; } }
+    if (r) { orderGather(u, r); return; }
+  }
+  autoWork(u);
+}
+// acercarse a una entidad: paso directo si está al lado, A* si no. Devuelve false si es inalcanzable
+function goNear(u, e, dt, rep = 1) {
+  if (!u.path.length) {
+    if (distTo(u, e) <= TOUCH + 20) {
+      const c = mob(e) ? e : closestOnRect(u.x, u.y, e), dx = u.x - c.x, dy = u.y - c.y, d = hyp(dx, dy) || 1, k = TOUCH - 9;
+      const px = c.x + dx / d * k, py = c.y + dy / d * k;
+      if (walkPx(px, py)) u.path = [{ x: px, y: py }];
+    }
+    if (!u.path.length) {
+      if (u.repT > 0) return true;
+      pathToEnt(u, e); u.repT = rep;
+      if (!lastReached && !mob(e)) return false;
+    }
+  }
+  moveAlong(u, dt); return true;
+}
 function farmLoad(f) { let n = 0; for (const u of G.ents) if (u.kind === 'unit' && !u.dead && u.order && u.order.t === 'gather' && u.order.target === f) n++; return n; }
 const armorOf = t => (D[t.type].armor || 0) + (t.owner < 0 ? 0 : t.kind === 'unit' && D[t.type].military ? (G.tech[t.owner].has('escudos') ? 1 : 0) + (G.tech[t.owner].has('corazas') ? 1 : 0)
   : t.kind === 'building' && G.tech[t.owner].has('albanil') ? 1 : 0);
@@ -454,8 +539,8 @@ function nearestEnemy(u, rad, withBuildings) {
 }
 
 // ---------------------------------------------------------------- órdenes
-function setOrder(u, o) { u.order = o; u.path = []; u.repT = 0; u.gT = 0; }
-function orderGather(u, r) { setOrder(u, { t: 'gather', target: r }); }
+function setOrder(u, o) { u.order = o; u.path = []; u.repT = 0; u.gT = 0; u.held = false; u.idleT = 0; }
+function orderGather(u, r) { setOrder(u, { t: 'gather', target: r }); if (r && D[r.type].res) u.lastRt = D[r.type].res; }
 function orderBuild(u, b) { setOrder(u, { t: 'build', target: b }); }
 function orderAttack(u, e) { setOrder(u, { t: 'attack', target: e }); }
 function orderMove(u, x, y) { setOrder(u, { t: 'move', x, y }); pathToPoint(u, x, y); }
@@ -635,7 +720,14 @@ function updUnitOrder(u, dt, d) {
     if (e) { const back = o; setOrder(u, { t: 'attack', target: e, back }); }
   }
   const ord = u.order;
-  if (!ord) { u.path = []; return; }
+  if (!ord) {
+    u.path = [];
+    if (u.type === 'recolector') {
+      u.idleT = (u.idleT || 0) + dt;
+      if (u.held !== 2 && u.idleT > (u.held ? 7 : 2.5)) { u.idleT = 0; if (!autoWork(u, u.held ? 6 : 20)) u.idleT = -4; }
+    }
+    return;
+  }
   switch (ord.t) {
     case 'move':
       if (!moveAlong(u, dt)) u.order = null;
@@ -670,9 +762,9 @@ function updUnitOrder(u, dt, d) {
     case 'gather': {
       let r = ord.target;
       if (alive(r) && r.kind === 'building' && !r.built) { setOrder(u, { t: 'build', target: r, thenGather: true }); break; }
-      if (!alive(r)) {
-        r = nearestRes(u.lastRt, u.x, u.y, 9 * T, u.owner);
-        if (!r) { if (u.carry > 0) setOrder(u, { t: 'return' }); else u.order = null; break; }
+      if (!alive(r) || (r.kind === 'building' && r.owner !== u.owner)) {
+        r = u.lastRt && seekRes(u, u.lastRt, 24);
+        if (!r) { if (u.carry > 0) setOrder(u, { t: 'return' }); else { u.order = null; u.idleT = 2; } break; }
         ord.target = r; u.path = [];
       }
       const rt = D[r.type].res;
@@ -688,14 +780,11 @@ function updUnitOrder(u, dt, d) {
         if (r.amount <= 0) { removeEnt(r); G.fx.push({ k: 'dust', x: r.x, y: r.y, t: 0, life: .6 }); if (r.kind === 'building' && r.owner === 0) toast('Una granja se agotó'); }
       } else {
         u.working = false;
-        if (!u.path.length) {
-          if (u.repT > 0) break;
-          pathToEnt(u, r); u.repT = 1;
-          if (!u.path.length && distTo(u, r) > TOUCH) { // inaccesible: buscar otro
-            const alt = nearestResExcept(rt, u.x, u.y, r, u.owner); if (alt) ord.target = alt;
-          }
+        if (!goNear(u, r, dt)) { // inaccesible (rodeado de árboles o agua): recordar y buscar otra fuente
+          (u.bad || (u.bad = new Set())).add(r); if (u.bad.size > 12) u.bad = new Set([r]);
+          const alt = seekRes(u, rt, 24); u.path = [];
+          if (alt) { ord.target = alt; u.repT = 0; } else if (u.carry > 0) setOrder(u, { t: 'return' }); else { u.order = null; u.idleT = 0; }
         }
-        moveAlong(u, dt);
       }
       break;
     }
@@ -708,23 +797,17 @@ function updUnitOrder(u, dt, d) {
         G.res[u.owner][u.carryRes] += amt; G.stats.gathered[u.owner] += amt;
         if (u.owner === 0 && onScreen(u)) G.fx.push({ k: 'txt', x: u.x, y: u.y - 14, t: 0, life: 1, s: '+' + amt + RES_IC[u.carryRes] });
         u.carry = 0;
-        if (alive(u.lastRes)) orderGather(u, u.lastRes);
-        else { const r = nearestRes(u.lastRt, u.x, u.y, 10 * T, u.owner); if (r) orderGather(u, r); else u.order = null; }
-      } else {
-        if (!u.path.length && u.repT <= 0) { pathToEnt(u, dp); u.repT = 1; }
-        moveAlong(u, dt);
-      }
+        const lr = u.lastRes;
+        if (alive(lr) && isSrc(lr, u.lastRt, u.owner) && (gatherLoad(u.owner).get(lr) || 0) < capOf(lr) + 1) orderGather(u, lr);
+        else { const r = seekRes(u, u.lastRt, 24); if (r) orderGather(u, r); else { u.order = null; u.idleT = 1; } }
+      } else goNear(u, dp, dt);
       break;
     }
     case 'build': {
       const b = ord.target;
       if (!alive(b) || b.built) {
-        u.order = null;
-        if (alive(b) && b.built && D[b.type].farm && b.owner === u.owner) { orderGather(u, b); break; }
-        if (alive(b) && b.built && (D[b.type].drop || []).length && u.owner === 0) {
-          const r = nearestRes(b.type === 'almacen' ? (nearestRes('wood', b.x, b.y, 6 * T) ? 'wood' : 'stone') : 'food', b.x, b.y, 8 * T);
-          if (r) orderGather(u, r);
-        }
+        if (alive(b) && b.owner === u.owner) afterBuild(u, b);
+        else { u.order = null; u.idleT = 1.5; }
         break;
       }
       if (distTo(u, b) <= TOUCH) {
@@ -738,8 +821,7 @@ function updUnitOrder(u, dt, d) {
         }
       } else {
         u.working = false;
-        if (!u.path.length && u.repT <= 0) { pathToEnt(u, b); u.repT = 1; }
-        moveAlong(u, dt);
+        goNear(u, b, dt);
       }
       break;
     }
@@ -761,8 +843,8 @@ function moveAlong(u, dt) {
   if (d > .5) { u.wdx = dx / d; u.wdy = dy / d; }
   u.moving = true; u.working = false; u.act = null;
   const x0 = u.x, y0 = u.y;
-  if (d <= st) { tryMove(u, p.x, p.y); u.path.shift(); }
-  else tryMove(u, u.x + dx / d * st, u.y + dy / d * st);
+  if (d <= st) { if (tryMove(u, p.x, p.y)) { u.path.shift(); u.blkT = 0; } }
+  else if (tryMove(u, u.x + dx / d * st, u.y + dy / d * st)) u.blkT = 0;
   const mv = hyp(u.x - x0, u.y - y0); u.anim += mv / (u.type === 'jinete' ? 17 : 10.5) * Math.PI; u.walkD = (u.walkD || 0) + mv;
   return true;
 }
@@ -785,10 +867,13 @@ function animTick(u, dt) {
   if (!u.moving && !u.act) u.anim = 0;
 }
 function tryMove(u, nx, ny) {
-  if (walkPx(nx, ny) || !walkPx(u.x, u.y)) { u.x = nx; u.y = ny; return; }
-  if (walkPx(nx, u.y)) { u.x = nx; return; }
-  if (walkPx(u.x, ny)) { u.y = ny; return; }
-  u.path = [];
+  if (walkPx(nx, ny) || !walkPx(u.x, u.y)) { u.x = nx; u.y = ny; return true; }
+  if (walkPx(nx, u.y)) { u.x = nx; return true; }
+  if (walkPx(u.x, ny)) { u.y = ny; return true; }
+  // esquina bloqueada: volver a calcular el camino hacia el destino final
+  const end = u.path[u.path.length - 1];
+  if (end && u.kind === 'unit' && (u.blkT = (u.blkT || 0) + 1) < 4) { pathToPoint(u, end.x, end.y); return false; }
+  u.blkT = 0; u.path = []; return false;
 }
 function separate() {
   const us = G.ents.filter(e => e.kind === 'unit' && !e.dead);
@@ -894,6 +979,9 @@ function aiTick(me = 1) {
   const wonderOk = me === 0 || G.diff === 'dificil' || (G.diff === 'normal' && G.t > 1500);
   if (era >= 4 && wonderOk && !has('maravilla') && afford(me, D.maravilla.cost)) { if (build('maravilla', Math.floor(gath.length / 2))) { if (me === 1) { toast('¡El Clan de la Ceniza empezó a construir una Maravilla!'); SFX.alarm(); } } }
   const saving = era >= 4 && wonderOk && !has('maravilla');
+  // ahorrar el coste completo de la próxima era cuando ya se cumplen los requisitos (antes se gastaba todo en tropas)
+  const nxR = RS['era' + (era + 1)], goingUp = !!nxR && eraReqMet(me, era + 1) && gath.length >= (era === 1 ? 10 : 15) && army.length >= 4;
+  const keep = k => goingUp ? (nxR.cost[k] || 0) : 0;
   // mercado: comprar lo que falte para avanzar
   const mk = blds.find(b => b.type === 'mercado' && b.built);
   if (mk) {
@@ -911,9 +999,8 @@ function aiTick(me = 1) {
     if (unlocked(me, 'jinete') && A.mix % 2 === 0 && res.stone >= 50) type = 'jinete';
     if (unlocked(me, 'catapulta') && A.mix % 4 === 1 && army.filter(u => u.type === 'catapulta').length < 4) type = 'catapulta';
     const reserve = cap - pop - queued <= 2 ? 30 : 0;
-    const ec = (era === 1 && gath.length >= 10) || (era >= 2 && gath.length >= 15 && RS['era' + (era + 1)]) ? 200 : 0; // ahorra para avanzar de era
     const c2 = D[type].cost;
-    if (res.food >= (c2.food || 0) + ec && res.wood >= (c2.wood || 0) + reserve && res.stone >= (c2.stone || 0)) { train(c, type); A.mix++; }
+    if (res.food >= (c2.food || 0) + keep('food') && res.wood >= (c2.wood || 0) + reserve + keep('wood') && res.stone >= (c2.stone || 0) + keep('stone')) { train(c, type); A.mix++; }
   }
   // granjas cuando escasean los arbustos
   const farms = count('granja');
@@ -925,7 +1012,7 @@ function aiTick(me = 1) {
   }
   if (!saving) for (const b of blds) if (b.built && !b.queue.some(q => isRS(q.type))) for (const k of Object.keys(RS)) {
     if (RS[k].at !== b.type || RS[k].toEra || !rsAvailable(me, k)) continue;
-    const c = RS[k].cost; if (res.food >= (c.food || 0) + 100 && res.wood >= (c.wood || 0) + 50 && res.stone >= (c.stone || 0) && train(b, k)) { b.queue.unshift(b.queue.pop()); break; }
+    const c = RS[k].cost; if (res.food >= (c.food || 0) + 100 + keep('food') && res.wood >= (c.wood || 0) + 50 + keep('wood') && res.stone >= (c.stone || 0) + keep('stone') && train(b, k)) { b.queue.unshift(b.queue.pop()); break; }
   }
   // asignar recolectores ociosos
   const cnt = { food: 0, wood: 0, stone: 0 };
@@ -2147,7 +2234,7 @@ function buildActions(sel) {
         if (!afford(0, D[t].cost)) { toast('Faltan recursos: ' + fmtCost(D[t].cost)); SFX.no(); return; }
         G.place = { type: t }; SFX.sel();
       }, 'act', D[t].desc));
-    a.appendChild(btn(ico('stop') + 'Detener', () => { mine.forEach(u => setOrder(u, null)); }));
+    a.appendChild(btn(ico('stop') + 'Detener', () => { mine.forEach(u => { setOrder(u, null); u.held = 2; }); }));
   }
   if (mine.length === 1 && mine[0].kind === 'building') {
     const b = mine[0], d = D[b.type];
@@ -2215,19 +2302,27 @@ function pick(wx, wy, ownOnly) {
   return null;
 }
 function selectOnly(e) { G.sel = e ? [e] : []; if (e) SFX.sel(); }
+function groupGather(gs, r) {
+  const rt = D[r.type].res, cap = Math.max(capOf(r), 2);
+  gs.sort((a, b) => hyp(a.x - r.x, a.y - r.y) - hyp(b.x - r.x, b.y - r.y)).forEach((u, i) => {
+    if (i < cap) { orderGather(u, r); return; }
+    const alt = seekRes(u, rt, 8, r); orderGather(u, alt || r);
+  });
+}
 function command(wx, wy) {
   const units = G.sel.filter(e => alive(e) && e.owner === 0 && e.kind === 'unit');
   if (!units.length) return false;
   const hit = pick(wx, wy, false);
   if (hit && (hit.owner === 1 || hit.kind === 'animal')) { units.forEach(u => orderAttack(u, hit)); G.mark = { x: hit.x, y: hit.y, t: G.t, c: '#ff5040' }; SFX.cmd(); return true; }
   if (hit && hit.kind === 'res') {
-    units.forEach(u => u.type === 'recolector' ? orderGather(u, hit) : orderMove(u, hit.x, hit.y + T));
+    groupGather(units.filter(u => u.type === 'recolector'), hit);
+    units.forEach(u => { if (u.type !== 'recolector') orderMove(u, hit.x, hit.y + T); });
     G.mark = { x: hit.x, y: hit.y, t: G.t, c: '#a0ff80' }; SFX.cmd(); return true;
   }
   if (hit && hit.kind === 'building' && hit.owner === 0) {
     const gs = units.filter(u => u.type === 'recolector');
     if (!hit.built && gs.length) { gs.forEach(u => orderBuild(u, hit)); SFX.cmd(); return true; }
-    if (hit.built && D[hit.type].farm && gs.length) { gs.forEach(u => orderGather(u, hit)); SFX.cmd(); return true; }
+    if (hit.built && D[hit.type].farm && gs.length) { groupGather(gs, hit); SFX.cmd(); return true; }
     if (hit.built && gs.some(u => u.carry > 0) && D[hit.type].drop) { gs.forEach(u => { if (u.carry) setOrder(u, { t: 'return' }); }); SFX.cmd(); return true; }
   }
   // movimiento en formación
@@ -2235,7 +2330,7 @@ function command(wx, wy) {
   units.forEach((u, i) => {
     const ox = (i % cols - (cols - 1) / 2) * 16, oy = (Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2) * 16;
     let x = wx + ox, y = wy + oy; if (!walkPx(x, y)) { x = wx; y = wy; }
-    orderMove(u, x, y);
+    orderMove(u, x, y); u.held = true;
   });
   G.mark = { x: wx, y: wy, t: G.t, c: '#fff6a0' }; SFX.cmd();
   return true;
