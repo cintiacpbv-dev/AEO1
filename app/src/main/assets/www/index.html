@@ -24,7 +24,14 @@ button.on{background:#2f6b3a;border-color:#7fc28c}
 button.dis{opacity:.45}
 .act{flex:0 0 auto;min-width:64px;padding:4px 6px;font-size:12px;line-height:1.2;text-align:center}
 .act .ic{font-size:20px;display:block}
-.sb{width:42px;height:42px;font-size:19px;padding:0}
+.sb{width:42px;height:42px;font-size:19px;padding:0;display:flex;align-items:center;justify-content:center}
+.ico{display:inline-block;background-image:url(img/icons.png);background-repeat:no-repeat;vertical-align:middle;border-radius:7px}
+.bico{display:inline-block;vertical-align:middle;border-radius:7px}
+.act .ico,.act .bico{display:block;margin:0 auto 3px}
+.cst{white-space:nowrap}.cst .ico{display:inline-block!important;margin:0 0 0 1px!important;border-radius:3px}
+#info .nm .ico,#info .nm .bico{margin-right:3px}
+.q .ico,.q .bico{display:inline-block}
+#top span .ico{margin-right:1px}
 #mini{position:fixed;right:6px;bottom:6px;width:220px;height:110px;border:2px solid #9a7b4f;border-radius:6px;background:#14110c}
 .hp{height:6px;background:#3b2a1a;border-radius:3px;overflow:hidden;margin:3px 0}
 .hp i{display:block;height:100%;background:#5fc35f}
@@ -52,24 +59,31 @@ button.dis{opacity:.45}
 .screen p{max-width:640px;font-size:14px;line-height:1.45;margin:4px}
 .small{font-size:12px;opacity:.75}
 .hide{display:none!important}
+#eraBan{position:fixed;left:50%;top:26%;transform:translateX(-50%);text-align:center;pointer-events:none;animation:eraIn 4.2s ease forwards;white-space:nowrap}
+#eraBan b{display:block;font:700 46px/1 Georgia,"Times New Roman",serif;letter-spacing:6px;color:#ffe2a0;text-shadow:0 2px 0 #6b4310,0 0 24px rgba(255,200,90,.8)}
+#eraBan span{display:block;font:italic 20px Georgia,serif;color:#fff3dc;text-shadow:0 1px 4px #000;margin-top:4px}
+@keyframes eraIn{0%{opacity:0;transform:translateX(-50%) scale(.7)}12%{opacity:1;transform:translateX(-50%) scale(1.04)}20%{transform:translateX(-50%) scale(1)}78%{opacity:1}100%{opacity:0;transform:translateX(-50%) translateY(-14px)}}
+#wonder{position:fixed;top:48px;right:8px;padding:4px 10px;font:600 13px system-ui,sans-serif;display:flex;flex-direction:column;gap:2px;pointer-events:none}
+#wonder .en{color:#ffb0a0}#wonder .me{color:#bfe0ff}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <div id="top" class="bar hide">
-  <span>🍎 <b id="rf">0</b></span><span>🪵 <b id="rw">0</b></span><span>🪨 <b id="rs">0</b></span>
-  <span>👥 <b id="rp">0/0</b></span><span>🏛 <b id="re">Era I</b></span><span>⏱ <b id="rt">0:00</b></span>
-  <button id="bSpeed" title="Velocidad">x1</button><button id="bPause" title="Pausa">⏸</button>
+  <span><i data-ico="food" data-sz="22"></i> <b id="rf">0</b></span><span><i data-ico="wood" data-sz="22"></i> <b id="rw">0</b></span><span><i data-ico="stone" data-sz="22"></i> <b id="rs">0</b></span>
+  <span><i data-ico="pop" data-sz="22"></i> <b id="rp">0/0</b></span><span><i data-ico="era" data-sz="22"></i> <b id="re">Era I</b></span><span><i data-ico="time" data-sz="22"></i> <b id="rt">0:00</b></span>
+  <button id="bSpeed" title="Velocidad">x1</button><button id="bPause" title="Pausa"><i data-ico="pause" data-sz="22"></i></button>
 </div>
 <div id="side" class="bar hide">
-  <button class="sb" id="bIdle" title="Recolector sin tarea">💤</button>
-  <button class="sb" id="bArmy" title="Seleccionar ejército">⚔️</button>
-  <button class="sb" id="bBox" title="Selección por área">⬚</button>
-  <button class="sb" id="bHome" title="Ir al Gran Hogar">🏠</button>
+  <button class="sb" id="bIdle" title="Recolector sin tarea"><i data-ico="idle" data-sz="38"></i></button>
+  <button class="sb" id="bArmy" title="Seleccionar ejército"><i data-ico="army" data-sz="38"></i></button>
+  <button class="sb" id="bBox" title="Selección por área"><i data-ico="box" data-sz="38"></i></button>
+  <button class="sb" id="bHome" title="Ir al Gran Hogar"></button>
 </div>
 <div id="panel" class="bar hide"><div id="info"></div><div id="acts"></div></div>
 <canvas id="mini" class="hide" width="320" height="160"></canvas>
 <div id="toast" class="bar"></div>
+<div id="wonder" class="bar hide"></div>
 
 <div id="menu" class="screen">
   <div class="mtitle"><h1>ALBOR</h1><h2>Clanes del Río</h2></div>
@@ -101,10 +115,14 @@ button.dis{opacity:.45}
   <h1 style="font-size:30px">Cómo jugar</h1>
   <p><b>Toca</b> una unidad o edificio tuyo para seleccionarlo. Con unidades seleccionadas, <b>toca</b> el suelo para moverlas, un árbol, arbusto o roca para recolectar, una obra para construir o un enemigo para atacar.</p>
   <p><b>Caza:</b> envía Recolectores contra ovejas salvajes 🐑 o jabalíes 🐗 y luego recogerán la carne como comida. El jabalí se defiende, así que manda a varios. Cuidado con los <b>lobos</b> 🐺: atacan a quien entra en su territorio.</p>
-  <p><b>Arrastra</b> con un dedo para mover la cámara y <b>pellizca</b> para hacer zoom. Toca dos veces una unidad para elegir todas las de su tipo en pantalla. El botón ⬚ permite seleccionar un área arrastrando.</p>
-  <p>Los <b>Recolectores</b> juntan comida 🍎, madera 🪵 y piedra 🪨 y construyen. Las <b>Chozas</b> aumentan la población, el <b>Cuartel</b> entrena Lanceros y Honderos y la <b>Atalaya</b> defiende tu aldea.</p>
-  <p>Las <b>Granjas</b> dan comida cuando se acaban los arbustos. En el Gran Hogar puedes <b>avanzar de era</b> (necesitas dos edificios distintos de la era actual además del Gran Hogar): la Era de los Clanes desbloquea Honderos, Atalayas y mejoras; la Era de los Reinos desbloquea Jinetes.</p>
-  <p>Ganas cuando el Clan de la Ceniza se queda sin edificios. Pierdes si te pasa a ti.</p>
+  <p><b>Arrastra</b> con un dedo para mover la cámara y <b>pellizca</b> para hacer zoom. Toca dos veces una unidad para elegir todas las de su tipo en pantalla. Los botones de la izquierda buscan un Recolector sin tarea, eligen todo tu ejército, activan la selección por área o te llevan al Gran Hogar.</p>
+  <p>Los <b>Recolectores</b> juntan comida, madera y piedra y construyen. Las <b>Chozas</b> aumentan la población, el <b>Cuartel</b> entrena tropas y la <b>Atalaya</b> defiende tu aldea. Las <b>Granjas</b> dan comida cuando se acaban los arbustos.</p>
+  <p>En el Gran Hogar puedes <b>avanzar de era</b> (necesitas edificios distintos de la era actual). Hay cuatro eras:</p>
+  <p>• <b>Era de las Aldeas</b>: Recolectores, Lanceros, Chozas, Granjas, Almacén y Cuartel.<br>
+  • <b>Era de los Clanes</b>: Honderos, Atalayas, el <b>Mercado</b> (compra el recurso que te falte) y las mejoras Herramientas, Arado, Puntas de bronce y Rueda.<br>
+  • <b>Era de los Reinos</b>: Jinetes, el <b>Templo</b> (cura a tus unidades cercanas), Escudos reforzados, Albañilería y Medicina.<br>
+  • <b>Era del Imperio</b>: <b>Catapultas</b> (derriban edificios desde lejos), Armas de hierro, Corazas y la <b>Maravilla</b>.</p>
+  <p><b>Cómo ganar:</b> destruye todos los edificios del Clan de la Ceniza, o construye la <b>Maravilla</b> (1000 de comida, madera y piedra) y defiéndela durante 3 minutos. Si el enemigo levanta la suya, ¡ve a destruirla antes de que termine la cuenta! Cuando al rival le quedan pocos edificios aparecen marcados en el mapa. Desde la pausa puedes rendirte.</p>
   <p class="small">En computadora: clic izquierdo selecciona, clic derecho da órdenes, arrastra para seleccionar área, flechas o WASD mueven la cámara y la rueda hace zoom.</p>
   <button id="bBack">Volver</button>
 </div>
@@ -112,6 +130,7 @@ button.dis{opacity:.45}
 <div id="pause" class="screen hide" style="background:rgba(10,10,8,.8)">
   <h1 style="font-size:32px">Pausa</h1>
   <button id="bResume">Continuar</button>
+  <button id="bSurr">Rendirse</button>
   <button id="bQuit">Salir al menú</button>
 </div>
 
@@ -121,6 +140,7 @@ button.dis{opacity:.45}
   <button id="bAgain">Volver al menú</button>
 </div>
 <script src="spr/data.js"></script>
+<script src="img/icons.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

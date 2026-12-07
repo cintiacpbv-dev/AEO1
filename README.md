@@ -7,7 +7,8 @@ Juego de estrategia en tiempo real para Android, hecho por fans y para fans del 
 - **Toca** una unidad o edificio tuyo para seleccionarlo. Con unidades seleccionadas, toca el suelo para moverlas, un árbol, arbusto, roca o granja para recolectar, una obra para construir o un enemigo para atacar.
 - **Arrastra** con un dedo para mover la cámara y **pellizca** para el zoom. Toca dos veces una unidad para elegir todas las de su tipo. El botón ⬚ selecciona por área.
 - Recursos: comida 🍎, madera 🪵 y piedra 🪨. Población máxima 50.
-- Tres eras: **Aldeas → Clanes → Reinos**. Para avanzar necesitas comida (y piedra en la última) y edificios distintos de la era actual.
+- Cuatro eras: **Aldeas → Clanes → Reinos → Imperio**. Para avanzar necesitas recursos y edificios distintos de la era actual.
+- Victoria: destruye todos los edificios enemigos o construye la **Maravilla** (1000 🍎 1000 🪵 1000 🪨) y defiéndela 3 minutos. También puedes rendirte desde la pausa.
 
 | Unidad | Coste | Notas |
 |---|---|---|
@@ -15,12 +16,15 @@ Juego de estrategia en tiempo real para Android, hecho por fans y para fans del 
 | Lancero | 60 🍎 20 🪵 | Cuerpo a cuerpo |
 | Hondero (Era II) | 30 🍎 35 🪵 | A distancia |
 | Jinete (Era III) | 80 🍎 50 🪨 | Rápido y fuerte |
+| Catapulta (Era IV) | 180 🪵 90 🪨 | Asedio: gran daño a edificios |
 
-Edificios: Gran Hogar, Choza (+5 población), Granja, Almacén, Cuartel, Atalaya (Era II).
+Edificios: Gran Hogar, Choza (+5 población), Granja, Almacén, Cuartel, Mercado (Era II, cambia recursos), Atalaya (Era II), Templo (Era III, cura), Maravilla (Era IV).
 Fauna: ovejas salvajes y jabalíes se cazan para obtener comida (el jabalí se defiende); los lobos atacan a quien entra en su territorio.
-Mejoras: Herramientas, Arado, Puntas de bronce, Escudos reforzados.
+Mejoras: Herramientas, Arado, Puntas de bronce, Rueda, Escudos reforzados, Albañilería, Medicina, Armas de hierro y Corazas.
 
-La IA (Clan de la Ceniza) recolecta, construye, avanza de era, investiga mejoras y ataca en oleadas. Tiene tres dificultades.
+La IA (Clan de la Ceniza) recolecta, construye, comercia, avanza de era, investiga mejoras, construye su propia Maravilla y ataca en oleadas. Tiene tres dificultades.
+
+Los íconos de la interfaz son renders 3D propios (retratos de las unidades, recursos y mejoras) y miniaturas de los edificios dibujadas por el propio juego.
 
 ## Instalar el APK
 
@@ -32,7 +36,7 @@ Abre `app/src/main/assets/www/index.html` en cualquier navegador. En computadora
 
 ## Sprites 3D
 
-Los scripts de `tools/sprites/` generan los sprites con Blender (`bpy`) a partir de los packs CC0 de Quaternius: `render_human.py` (aldeanos y soldados), `render_animal.py` (animales y jinete), `render_flora.py` (vegetación y rocas), `render_menu.py` (ilustración del menú); `pack.py`, `pack_static.py` y `mkdata.py` empaquetan los cuadros en atlas (`www/spr/`).
+Los scripts de `tools/sprites/` generan los sprites con Blender (`bpy`) a partir de los packs CC0 de Quaternius: `render_human.py` (aldeanos y soldados), `render_animal.py` (animales y jinete), `render_flora.py` (vegetación y rocas), `render_menu.py` (ilustración del menú), `render_siege.py` (catapulta), `render_icons.py` y `mkicons.py` (atlas de íconos); `pack.py`, `pack_static.py` y `mkdata.py` empaquetan los cuadros en atlas (`www/spr/`).
 
 ## Compilar localmente
 
