@@ -16,11 +16,11 @@ const D = {
   recolector: { kind: 'unit', name: 'Recolector', ic: '🧺', hp: 25, speed: 52, atk: 3, range: 6, cd: 1.5, sight: 5, cost: { food: 50 }, time: 10, armor: 0,
     desc: 'Recolecta recursos y construye.' },
   lancero: { kind: 'unit', name: 'Lancero', ic: '🗡️', hp: 60, speed: 58, atk: 7, range: 8, cd: 1.2, sight: 5, cost: { food: 60, wood: 20 }, time: 14, armor: 1, military: true,
-    desc: 'Guerrero cuerpo a cuerpo resistente.' },
+    desc: 'Guerrero cuerpo a cuerpo resistente. Fuerte contra jinetes.' },
   hondero: { kind: 'unit', name: 'Hondero', ic: '🎯', hp: 32, speed: 54, atk: 4, range: 115, cd: 1.6, sight: 6, cost: { food: 30, wood: 35 }, time: 14, armor: 0, military: true, ranged: true,
-    desc: 'Lanza piedras a distancia.', era: 2 },
+    desc: 'Lanza piedras a distancia. Bueno contra lanceros.', era: 2 },
   jinete: { kind: 'unit', name: 'Jinete', ic: '🐎', hp: 90, speed: 84, atk: 8, range: 8, cd: 1.3, sight: 6, cost: { food: 80, stone: 50 }, time: 18, armor: 1, military: true, era: 3,
-    desc: 'Guerrero a caballo, rápido y fuerte.' },
+    desc: 'Guerrero a caballo, rápido y fuerte. Arrasa honderos y catapultas.' },
   catapulta: { kind: 'unit', name: 'Catapulta', ic: '☄️', hp: 75, speed: 34, atk: 9, atkB: 36, range: 210, cd: 4.5, sight: 7, cost: { wood: 180, stone: 90 }, time: 26, armor: 2, military: true, ranged: true, siege: true, era: 4,
     desc: 'Arma de asedio: destruye edificios desde lejos.' },
   hogar: { kind: 'building', name: 'Gran Hogar', ic: '🏠', size: 3, hp: 700, cost: { wood: 200, stone: 100 }, time: 60, popAdd: 5, drop: ['food', 'wood', 'stone'], trains: ['recolector'], sight: 7, armor: 3,
@@ -69,9 +69,10 @@ const RS = {
 const isRS = k => !!RS[k], QD = k => RS[k] || D[k];
 const qTime = k => (RS[k] || D[k]).time;
 const DIFF = {
-  facil: { mult: 0.75, grace: 480, gath: 10, wave: 3, interval: 150 },
-  normal: { mult: 1.0, grace: 330, gath: 16, wave: 5, interval: 110 },
-  dificil: { mult: 1.3, grace: 220, gath: 22, wave: 6, interval: 85 },
+  // grace: segundos hasta el primer ataque; interval: pausa mínima entre oleadas; grow/maxWave: cómo crecen
+  facil: { mult: 0.75, grace: 720, gath: 10, wave: 3, interval: 270, grow: 1, maxWave: 8, armyCap: 12 },
+  normal: { mult: 1.0, grace: 540, gath: 16, wave: 4, interval: 190, grow: 1, maxWave: 14, armyCap: 22 },
+  dificil: { mult: 1.3, grace: 330, gath: 22, wave: 5, interval: 115, grow: 2, maxWave: 30, armyCap: 50 },
 };
 
 // ---------------------------------------------------------------- utilidades
@@ -485,7 +486,10 @@ function goNear(u, e, dt, rep = 1) {
 function farmLoad(f) { let n = 0; for (const u of G.ents) if (u.kind === 'unit' && !u.dead && u.order && u.order.t === 'gather' && u.order.target === f) n++; return n; }
 const armorOf = t => (D[t.type].armor || 0) + (t.owner < 0 ? 0 : t.kind === 'unit' && D[t.type].military ? (G.tech[t.owner].has('escudos') ? 1 : 0) + (G.tech[t.owner].has('corazas') ? 1 : 0)
   : t.kind === 'building' && G.tech[t.owner].has('albanil') ? 1 : 0);
-const atkOf = (u, t) => (t && t.kind === 'building' && D[u.type].atkB || D[u.type].atk) + ((u.type === 'lancero' || u.type === 'jinete') && G.tech[u.owner].has('lanzas') ? 2 : 0) + (D[u.type].military && G.tech[u.owner].has('hierro') ? 2 : 0);
+// ventajas por tipo: lancero > jinete > hondero/catapulta, hondero > lancero
+const BONUS = { lancero: { jinete: 6 }, jinete: { hondero: 5, catapulta: 6 }, hondero: { lancero: 2 } };
+const bonusVs = (u, t) => t && t.kind === 'unit' && BONUS[u.type] && BONUS[u.type][t.type] || 0;
+const atkOf = (u, t) => bonusVs(u, t) + (t && t.kind === 'building' && D[u.type].atkB || D[u.type].atk) + ((u.type === 'lancero' || u.type === 'jinete') && G.tech[u.owner].has('lanzas') ? 2 : 0) + (D[u.type].military && G.tech[u.owner].has('hierro') ? 2 : 0);
 const speedOf = u => D[u.type].speed * (u.spdK || 1) * (u.kind === 'unit' && (u.type === 'recolector' || u.type === 'jinete') && G.tech[u.owner].has('rueda') ? 1.2 : 1);
 const unlocked = (o, k) => ((RS[k] || D[k]).era || 1) <= G.era[o];
 function eraReqMet(o, to) { const have = new Set(G.ents.filter(e => !e.dead && e.owner === o && e.kind === 'building' && e.built).map(e => e.type)); return ERA_REQ[to].filter(t => have.has(t)).length >= ERA_NEED[to]; }
@@ -537,6 +541,72 @@ function nearestEnemy(u, rad, withBuildings) {
   }
   return best;
 }
+
+// elección inteligente de objetivo (tropas del jugador): primero quien ataca a los tuyos,
+// luego guerreros (mejor si hay ventaja de tipo o están heridos), recolectores, fieras y por último edificios
+function targetScore(u, e) {
+  let s = distTo(u, e);
+  if (e.kind === 'building') return s + (D[e.type].atk ? 3 * T : 7 * T);
+  const eo = e.order || (e.kind === 'animal' && e.st === 'fight' ? { t: 'attack', target: e.target } : null);
+  if (eo && eo.t === 'attack' && eo.target && eo.target.owner === u.owner) s -= 3 * T;
+  else if (e.kind === 'unit' && D[e.type].military) s -= 1.5 * T;
+  else if (e.kind === 'animal') s += T;
+  if (bonusVs(u, e)) s -= 1.2 * T;
+  s -= (1 - e.hp / e.maxHp) * T;
+  return s;
+}
+function bestTarget(u, rad, withBuildings) {
+  let best = null, bs = 1e9;
+  for (const e of G.ents) {
+    if (e.dead || e.owner === u.owner) continue;
+    if (e.owner < 0 && !(e.kind === 'animal' && (D[e.type].aggro || e.st === 'fight' && alive(e.target) && e.target.owner === u.owner))) continue;
+    if (e.kind === 'building' && !withBuildings) continue;
+    if (e.kind === 'res') continue;
+    const d = distTo(u, e); if (d > rad) continue;
+    if (!canSee(u.owner, e)) continue;
+    const sc = targetScore(u, e);
+    if (sc < bs) { bs = sc; best = e; }
+  }
+  return best;
+}
+const LEASH = 8 * T;
+// cuando atacan a algo del jugador: los guerreros cercanos acuden, el recolector se defiende de fieras o huye de soldados
+function rally0(t, src) {
+  if (t.kind === 'unit') {
+    const o = t.order;
+    if (D[t.type].military) {
+      if (!o || o.ret || (o.t === 'attack' && o.target && o.target.kind === 'building' && distTo(t, src) < 3 * T))
+        setOrder(t, { t: 'attack', target: src, guard: o && o.guard || (o && o.ret ? { x: o.x, y: o.y } : { x: t.x, y: t.y }), prevB: o && o.t === 'attack' && o.target && o.target.kind === 'building' ? o.target : null, back: o && o.back });
+    } else if (!o || o.t !== 'attack' && o.t !== 'flee') {
+      const back = o && (o.t === 'gather' || o.t === 'build' || o.t === 'return') ? o : null;
+      if (src.kind === 'animal') {
+        setOrder(t, { t: 'attack', target: src, back });
+        for (const v of G.ents) if (v !== t && v.kind === 'unit' && v.owner === 0 && !v.dead && v.type === 'recolector' && hyp(v.x - t.x, v.y - t.y) < 3 * T && !(v.order && (v.order.t === 'attack' || v.order.t === 'flee'))) {
+          const vo = v.order; setOrder(v, { t: 'attack', target: src, back: vo && (vo.t === 'gather' || vo.t === 'build' || vo.t === 'return') ? vo : null });
+        }
+      } else {
+        const safe = closestOf(G.ents.filter(b => b.owner === 0 && !b.dead && b.kind === 'building' && b.built && (b.type === 'hogar' || b.type === 'atalaya') && hyp(b.x - src.x, b.y - src.y) > 3 * T), t.x, t.y)
+          || closestOf(G.ents.filter(b => b.owner === 0 && !b.dead && b.kind === 'building' && b.built && hyp(b.x - src.x, b.y - src.y) > 4 * T), t.x, t.y);
+        if (safe) { setOrder(t, { t: 'flee', target: safe, back, until: G.t + 6 }); pathToEnt(t, safe); }
+      }
+    }
+  }
+  const rad = (t.kind === 'building' ? 12 : 10) * T;
+  for (const a of G.ents) if (a.kind === 'unit' && a.owner === 0 && !a.dead && D[a.type].military && a !== t && (!a.order || a.order.ret) && hyp(a.x - t.x, a.y - t.y) < rad)
+    setOrder(a, { t: 'attack', target: src, guard: a.order && a.order.ret ? { x: a.order.x, y: a.order.y } : { x: a.x, y: a.y } });
+}
+function nearestTemple(u) {
+  let b = null, bd = 30 * T;
+  for (const e of G.ents) if (e.owner === u.owner && e.type === 'templo' && e.built && !e.dead) { const d = hyp(e.x - u.x, e.y - u.y); if (d < bd) { bd = d; b = e; } }
+  return b;
+}
+// ¿pelea perdida? más guerreros enemigos que propios alrededor
+function losing(u) {
+  let me = 0, foe = 0;
+  for (const e of G.ents) if (e.kind === 'unit' && !e.dead && D[e.type].military && hyp(e.x - u.x, e.y - u.y) < 5 * T) { if (e.owner === u.owner) me += e.hp / e.maxHp; else foe += e.hp / e.maxHp; }
+  return foe > me * 1.2;
+}
+function goGuard(u, g) { if (g) { orderMove(u, g.x, g.y); u.order.ret = true; } else u.order = null; }
 
 // ---------------------------------------------------------------- órdenes
 function setOrder(u, o) { u.order = o; u.path = []; u.repT = 0; u.gT = 0; u.held = false; u.idleT = 0; }
@@ -716,8 +786,12 @@ function updUnitOrder(u, dt, d) {
   // adquisición automática de objetivos
   if (d.military && u.scanT <= 0 && (!o || o.t === 'amove')) {
     u.scanT = 0.4;
-    const e = nearestEnemy(u, d.sight * T + (o ? 40 : 0), !!o);
-    if (e) { const back = o; setOrder(u, { t: 'attack', target: e, back }); }
+    const smart = u.owner === 0;
+    const e = smart ? bestTarget(u, d.sight * T + (o ? 40 : 0) + (d.ranged ? 20 : 0), !!o || !!d.siege) : nearestEnemy(u, d.sight * T + (o ? 40 : 0), !!o);
+    if (e) { const back = o; setOrder(u, { t: 'attack', target: e, back, guard: smart && !o ? { x: u.x, y: u.y } : null }); }
+    else if (smart && !o && u.hp < u.maxHp * .6) { // tras la batalla, ir a curarse al templo y volver al puesto
+      const tp = nearestTemple(u); if (tp && distTo(u, tp) > 2 * T) { setOrder(u, { t: 'heal', target: tp, guard: { x: u.x, y: u.y } }); pathToEnt(u, tp); }
+    }
   }
   const ord = u.order;
   if (!ord) {
@@ -745,6 +819,24 @@ function updUnitOrder(u, dt, d) {
       const t = ord.target;
       if (!alive(t) || !(t.kind === 'building' ? (u.owner === 1 || isExplored(t)) : canSee(u.owner, t))) { endAttack(u); break; }
       const inR = distTo(u, t) <= d.range + (t.kind === 'building' ? 18 : 0) + (d.ranged ? 0 : 4);
+      if (u.owner === 0 && d.military) {
+        // retirarse a curarse al templo con poca vida
+        if (u.hp < u.maxHp * .25 && losing(u)) { const tp = nearestTemple(u); if (tp) { setOrder(u, { t: 'heal', target: tp, guard: ord.guard || (ord.back && ord.back.t === 'amove' ? { x: ord.back.x, y: ord.back.y } : null) }); pathToEnt(u, tp); break; } }
+        // no perseguir sin fin lejos del puesto
+        if (ord.guard && !inR && hyp(u.x - ord.guard.x, u.y - ord.guard.y) > LEASH) { goGuard(u, ord.guard); break; }
+        // cambiar a un objetivo más peligroso cercano (p. ej. dejar el edificio si te atacan)
+        u.rtT = (u.rtT || 0) - dt;
+        if (u.rtT <= 0) {
+          u.rtT = .5;
+          if (t.kind === 'building' || !inR || t.kind === 'animal' || (t.kind === 'unit' && !D[t.type].military)) {
+            const e = bestTarget(u, d.ranged ? d.range + 10 : 2.5 * T, false);
+            if (e && e !== t && (t.kind === 'building' || targetScore(u, e) < targetScore(u, t) - T * .5)) {
+              if (t.kind === 'building' && !ord.prevB) ord.prevB = t;
+              ord.target = e; u.path = []; break;
+            }
+          }
+        }
+      }
       if (inR) {
         u.path = []; lookAt(u, t); u.act = d.ranged ? 'sling' : 'thrust';
         if (u.cdT <= 0) {
@@ -754,9 +846,31 @@ function updUnitOrder(u, dt, d) {
         }
       } else {
         if (ord.back && ord.back.t === 'amove' && distTo(u, t) > d.sight * T * 1.8) { endAttack(u); break; }
+        if (u.owner === 0 && !d.military && ord.back && distTo(u, t) > 4 * T) { endAttack(u); break; } // recolector: no perseguir fieras
         if (!u.path.length || u.repT <= 0) { pathToEnt(u, t); u.repT = mob(t) ? 0.8 : 3; }
         moveAlong(u, dt);
       }
+      break;
+    }
+    case 'flee': {
+      if (!moveAlong(u, dt) && G.t >= ord.until) {
+        const near = G.ents.some(e => e.owner === 1 && e.kind === 'unit' && !e.dead && D[e.type].military && hyp(e.x - u.x, e.y - u.y) < 5 * T);
+        if (near) ord.until = G.t + 2;
+        else if (ord.back && (!ord.back.target || alive(ord.back.target))) { const b = ord.back; setOrder(u, b); }
+        else { u.order = null; u.idleT = 2; }
+      }
+      break;
+    }
+    case 'heal': {
+      const tp = ord.target;
+      if (!alive(tp)) { goGuard(u, ord.guard); break; }
+      if (u.hp >= u.maxHp * .9) { goGuard(u, ord.guard); break; }
+      // si un enemigo lo sigue hasta el templo, se defiende sin alejarse
+      const e = bestTarget(u, d.range + (d.ranged ? 0 : 4), false);
+      if (e && e.kind !== 'building') {
+        u.path = []; lookAt(u, e); u.act = d.ranged ? 'sling' : 'thrust';
+        if (u.cdT <= 0) { u.cdT = d.cd; u.actT = 0; if (d.ranged) G.projs.push({ x: u.x, y: u.y, z0: d.siege ? 22 : 12, target: e, dmg: atkOf(u, e), src: u, stone: true, big: !!d.siege }); else damage(e, atkOf(u, e), u); }
+      } else if (distTo(u, tp) > 1.5 * T) goNear(u, tp, dt); else u.path = [];
       break;
     }
     case 'gather': {
@@ -834,8 +948,16 @@ function nearestResExcept(rt, x, y, ex, o) {
 }
 function closestOf(list, x, y) { let b = null, bd = 1e12; for (const e of list) { const d = hyp(e.x - x, e.y - y); if (d < bd) { bd = d; b = e; } } return b; }
 function endAttack(u) {
-  const back = u.order && u.order.back;
-  if (back && back.t === 'amove') orderAMove(u, back.x, back.y); else { u.order = null; u.path = []; }
+  const o = u.order, back = o && o.back;
+  if (o && o.prevB && alive(o.prevB)) { o.target = o.prevB; o.prevB = null; u.path = []; return; }
+  if (o && u.owner === 0 && D[u.type].military && (o.guard || back && back.t === 'amove')) { // seguir con el siguiente enemigo cercano
+    const e = bestTarget(u, D[u.type].sight * T, false);
+    if (e && (!o.guard || hyp(e.x - o.guard.x, e.y - o.guard.y) < LEASH)) { o.target = e; u.path = []; return; }
+  }
+  if (back && back.t === 'amove') orderAMove(u, back.x, back.y);
+  else if (back && (back.t === 'gather' || back.t === 'build' || back.t === 'return' || back.t === 'attack') && (!back.target || alive(back.target))) setOrder(u, back);
+  else if (o && o.guard && hyp(u.x - o.guard.x, u.y - o.guard.y) > 2 * T) goGuard(u, o.guard);
+  else { u.order = null; u.path = []; }
 }
 function moveAlong(u, dt) {
   if (!u.path.length) return false;
@@ -901,7 +1023,8 @@ function damage(t, amt, src) {
   if (t.owner === 0 && G.t - G.alertT > 20) { G.alertT = G.t; SFX.alarm(); toast('¡Nos atacan!'); G.ping = { x: t.x, y: t.y, t: G.t }; }
   if (t.owner === 1 && src && alive(src)) G.ai.threat = src;
   if (t.kind === 'animal' && alive(src)) animalHit(t, src);
-  if (t.kind === 'unit' && alive(src) && mob(src)) {
+  if (t.owner === 0 && alive(src) && mob(src) && src.owner !== 0) rally0(t, src);
+  else if (t.kind === 'unit' && alive(src) && mob(src)) {
     if (D[t.type].military && (!t.order || t.order.t === 'move' && t.owner === 1)) setOrder(t, { t: 'attack', target: src });
     // aliados cercanos acuden
     for (const a of G.ents) if (a.kind === 'unit' && a.owner === t.owner && !a.dead && D[a.type].military && !a.order && hyp(a.x - t.x, a.y - t.y) < 6 * T) setOrder(a, { t: 'attack', target: src });
@@ -994,7 +1117,7 @@ function aiTick(me = 1) {
   }
   // ejército
   for (const c of blds.filter(b => b.type === 'cuartel' && b.built)) {
-    if (c.queue.length >= 2 || saving && army.length >= 8) continue;
+    if (c.queue.length >= 2 || saving && army.length >= 8 || me === 1 && army.length >= cfg.armyCap) continue;
     let type = (A.mix % 3 === 2 && unlocked(me, 'hondero')) ? 'hondero' : 'lancero';
     if (unlocked(me, 'jinete') && A.mix % 2 === 0 && res.stone >= 50) type = 'jinete';
     if (unlocked(me, 'catapulta') && A.mix % 4 === 1 && army.filter(u => u.type === 'catapulta').length < 4) type = 'catapulta';
@@ -1035,8 +1158,12 @@ function aiTick(me = 1) {
   if (!threat && (G.t >= A.waveT || foeWonder && foeWonder.built) && army.length >= Math.min(A.waveSize, foeWonder ? 4 : 99)) {
     const tgt = foeWonder || closestOf(G.ents.filter(e => e.owner === foe && e.kind === 'building' && !e.dead), hogar.x, hogar.y);
     if (tgt) {
-      for (const a of army) if (!a.order || a.order.t !== 'attack') orderAMove(a, tgt.x, tgt.y);
-      A.waves++; A.waveSize += 2; A.waveT = G.t + cfg.interval;
+      // la oleada lleva solo su tamaño (el resto se queda defendiendo); contra una Maravilla va todo
+      const free = army.filter(a => !a.order || a.order.t !== 'attack').sort((a, b) => hyp(a.x - tgt.x, a.y - tgt.y) - hyp(b.x - tgt.x, b.y - tgt.y));
+      const go = me === 1 && !foeWonder ? free.slice(0, A.waveSize + 1) : free;
+      for (const a of go) orderAMove(a, tgt.x, tgt.y);
+      A.waves++; A.waveSize = Math.min(cfg.maxWave, A.waveSize + cfg.grow); A.waveT = G.t + cfg.interval;
+      if (me === 1) { toast('¡El Clan de la Ceniza marcha hacia tu aldea con ' + go.length + ' guerreros!'); SFX.alarm(); const lead = go[0] || army[0]; G.ping = { x: lead.x, y: lead.y, t: G.t }; }
     }
   }
 }
@@ -2483,5 +2610,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__albor = { SPR, get G() { return G; }, newGame, update, aiTick, cam, command, tapAt, mkAnimal, damage, pick, show, worldToScreen: (x, y) => worldToScreen(x, y), mkBuilding, mkUnit, centerOn: e => centerOn(e), reveal: () => { G.noFog = true; G.exp.fill(1); G.vis.fill(1); fogCtx.clearRect(0, 0, MW, MH); } };
+window.__albor = { SPR, D, orderAttack, orderMove, orderAMove, orderGather, setOrder, owned, placeBuilding, get G() { return G; }, newGame, update, aiTick, cam, command, tapAt, mkAnimal, damage, pick, show, worldToScreen: (x, y) => worldToScreen(x, y), mkBuilding, mkUnit, centerOn: e => centerOn(e), reveal: () => { G.noFog = true; G.exp.fill(1); G.vis.fill(1); fogCtx.clearRect(0, 0, MW, MH); } };
 })();
